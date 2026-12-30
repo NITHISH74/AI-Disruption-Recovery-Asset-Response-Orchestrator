@@ -1,5 +1,11 @@
 """Pure deterministic simulation calculations; no network, clock or LLM calls."""
+import os
 from collections import Counter
+
+try:
+    from _syncria_native import scan_cascade
+except ImportError:
+    scan_cascade = None
 from heapq import nsmallest
 from datetime import datetime, timedelta, timezone
 import random
@@ -63,23 +69,26 @@ def compute_cascade(vehicles, passengers, crew, event):
     delay = {k:max(0,end-instant(by_id[k]['departure'])) if end is not None
              else event['duration_h']*3600 for k in ids}
     transfer = event.get('constraints',{}).get('min_connection_min',30)*60
-    inbound = []
-    missed = 0
-    for p in passengers:
-        if p.get('status')=='canceled': continue
-        source=p['vehicle_id']
-        if source in affected_ids: affected.append(p)
-        conn = p.get('connecting_vehicle_id')
-        if not conn or (source not in affected_ids and conn not in affected_ids): continue
-        if source not in affected_ids and source in by_id:
-            inbound.append((source,conn))
-        origin, onward = by_id.get(source),by_id.get(conn)
-        if not origin or not onward or not origin.get('arrival') or onward.get('status')=='canceled':
-            missed+=1
-            continue
-        arrival=instant(origin['arrival'])+delay.get(source,0)
-        if origin['destination']!=onward['origin'] or arrival+transfer>instant(onward['departure'])+delay.get(conn,0):
-            missed+=1
+    if scan_cascade is not None and isinstance(passengers, list) and os.getenv('SYNCRIA_NATIVE_IMPACT') == '1':
+        affected, inbound, missed = scan_cascade(passengers, affected_ids, by_id, delay, transfer, instant)
+    else:
+        inbound = []
+        missed = 0
+        for p in passengers:
+            if p.get('status')=='canceled': continue
+            source=p['vehicle_id']
+            if source in affected_ids: affected.append(p)
+            conn = p.get('connecting_vehicle_id')
+            if not conn or (source not in affected_ids and conn not in affected_ids): continue
+            if source not in affected_ids and source in by_id:
+                inbound.append((source,conn))
+            origin, onward = by_id.get(source),by_id.get(conn)
+            if not origin or not onward or not origin.get('arrival') or onward.get('status')=='canceled':
+                missed+=1
+                continue
+            arrival=instant(origin['arrival'])+delay.get(source,0)
+            if origin['destination']!=onward['origin'] or arrival+transfer>instant(onward['departure'])+delay.get(conn,0):
+                missed+=1
     risks = []
     for c in crew:
         key=c['vehicle_id']

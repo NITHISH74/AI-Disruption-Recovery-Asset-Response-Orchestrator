@@ -3,7 +3,14 @@
 All times are compared as UTC instants. Costs are illustrative USD estimates.
 A proposal reserves capacity in its own simulation only.
 """
+import os
 from collections import Counter, defaultdict
+from .native_seats import NativeSeats, SeatAllocator
+
+try:
+    from _syncria_native import index_routes
+except ImportError:
+    index_routes = None
 from datetime import datetime, timezone
 from typing import Literal
 
@@ -76,20 +83,33 @@ class Inventory:
         self.routes = defaultdict(list)
         self.margins = impact.get('duty_margin_seconds', {})
         self.affected = set(impact['affected_vehicles'])
-        for v in vehicles:
+        def eligible(v):
             key = v['id']
-            if key in self.affected or v.get('status','scheduled')!='scheduled' or v['available_seats'] <= 0:
-                continue
-            if self.margins.get(key,0)<0 or (rules.protect_connections and key in self.unknown_arrival):
-                continue
-            if rules.strict_crew and key not in self.margins:
-                continue
-            self.routes[v['origin'],v['destination'],v['mode']].append(key)
-        for route in self.routes.values():
-            route.sort(key=lambda k:(k in self.unknown_arrival,self.arr[k],self.dep[k],k))
+            return (key not in self.affected and v.get('status','scheduled') == 'scheduled'
+                    and v['available_seats'] > 0 and not self.margins.get(key, 0) < 0
+                    and (not rules.protect_connections or key not in self.unknown_arrival)
+                    and (not rules.strict_crew or key in self.margins))
+
+        if index_routes is not None and os.getenv('SYNCRIA_NATIVE_ROUTES') == '1':
+            rows = []
+            for v in vehicles:
+                if eligible(v):
+                    key = v['id']
+                    rows.append((key, self.dep[key], self.arr[key], key in self.unknown_arrival,
+                                 v['origin'], v['destination'], v['mode']))
+            self.routes.update(index_routes(rows))
+        else:
+            for v in vehicles:
+                if eligible(v):
+                    self.routes[v['origin'],v['destination'],v['mode']].append(v['id'])
+            for route in self.routes.values():
+                route.sort(key=lambda k:(k in self.unknown_arrival,self.arr[k],self.dep[k],k))
+        self.native = NativeSeats(self) if SeatAllocator and os.getenv("SYNCRIA_NATIVE_SEATS") == "1" else None
 
     def allocate(self, ordered, canceled, delays, fastest):
         """Priority-first assignment. Keep a cursor per source and mode as seats fill."""
+        if self.native is not None:
+            return self.native.allocate(ordered,canceled,delays,fastest)
         seats = {}
         cursors = {}
         manifest = defaultdict(list)

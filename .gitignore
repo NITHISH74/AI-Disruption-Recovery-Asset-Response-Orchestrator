@@ -11,3 +11,5 @@ __pycache__/
 .agents/
 dist/
 node_modules/
+
+/rust/target/

@@ -1,0 +1,11 @@
+[package]
+name = "syncria-native"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "_syncria_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = { version = "=0.23.5", features = ["extension-module", "abi3-py311"] }

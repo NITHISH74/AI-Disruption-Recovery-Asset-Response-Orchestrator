@@ -63,3 +63,49 @@ def test_dynamic_cancellations_and_strict_roster():
     assert mix['cancel_ids']==['B'] and mix['unknown_crew']==['C']
     event['constraints']=dict(strict_crew=True,alternate_available=False)
     assert not any(o['approvable'] for o in generate_options(impact,event,vs))
+
+
+def test_native_plans_match_python(monkeypatch):
+    native = pytest.importorskip('_syncria_native')
+    assert hasattr(native, 'scan_cascade') and hasattr(native, 'index_routes')
+    from app.engine import seed, compute_cascade
+
+    vehicles, bookings, crew = seed()
+    for kind in ('storm', 'signal', 'engine', 'crew_noshow'):
+        for constraints in ({}, {'allow_cross_mode': False}, {'protect_connections': True},
+                            {'strict_crew': True, 'objective': 'speed'}):
+            event = dict(type=kind, duration_h=2, constraints=constraints)
+            for feature in ('IMPACT', 'ROUTES', 'SEATS'):
+                monkeypatch.setenv('SYNCRIA_NATIVE_'+feature, '0')
+            impact = compute_cascade(vehicles, bookings, crew, event)
+            expected = generate_options(impact, event, vehicles)
+            for feature in ('IMPACT', 'ROUTES', 'SEATS'):
+                monkeypatch.setenv('SYNCRIA_NATIVE_'+feature, '1')
+            native_impact = compute_cascade(vehicles, bookings, crew, event)
+            assert native_impact == impact
+            assert generate_options(native_impact, event, vehicles) == expected
+
+
+def test_native_cascade_connection_edges(monkeypatch):
+    pytest.importorskip('_syncria_native')
+    from app.engine import compute_cascade
+
+    vehicles = [
+        dict(service('A', '08:00', '09:00'), asset_id='runway'),
+        dict(service('B', '10:00', '12:00', origin='Y'), asset_id='other'),
+        dict(service('IN', '07:00', '07:30', destination='X'), asset_id='other'),
+        dict(service('CLOSED', '09:00', '11:00', origin='Y'),
+             asset_id='other', status='canceled'),
+    ]
+    connections = [('A', 'B'), ('IN', 'A'), ('A', 'CLOSED'), ('A', 'missing'),
+                   ('missing', 'A'), ('A', None), ('A', 'missing')]
+    bookings = [dict(id=str(i), name='Traveler', vehicle_id=source, tier='regular',
+                     connecting_vehicle_id=target, status='canceled' if i == 6 else 'confirmed')
+                for i, (source, target) in enumerate(connections)]
+    event = dict(type='storm', asset_id='runway', duration_h=0.5)
+    monkeypatch.setenv('SYNCRIA_NATIVE_IMPACT', '0')
+    expected = compute_cascade(vehicles, bookings, [], event)
+    assert expected['missed_connections'] == 3
+    assert expected['inbound_links'] == [('IN', 'A')]
+    monkeypatch.setenv('SYNCRIA_NATIVE_IMPACT', '1')
+    assert compute_cascade(vehicles, bookings, [], event) == expected
