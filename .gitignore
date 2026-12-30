@@ -13,5 +13,14 @@ dist/
 node_modules/
 
 /rust/target/
-/qa-audit/session_token.txt
+# Local QA evidence and generated test reports
+/qa-audit/
+/test-results/
+/playwright-report/
+/coverage/
+/htmlcov/
+/.coverage
+/.coverage.*
+/coverage.xml
+/junit.xml
 /server.log

@@ -1,8 +1,0 @@
-{
-  "status": 200,
-  "body": {
-    "email": "controller@syncria.demo",
-    "production": false
-  },
-  "passed": true
-}

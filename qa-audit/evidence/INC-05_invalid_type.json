@@ -1,7 +1,0 @@
-{
-  "status": 400,
-  "body": {
-    "detail": "Unknown event type"
-  },
-  "passed": true
-}

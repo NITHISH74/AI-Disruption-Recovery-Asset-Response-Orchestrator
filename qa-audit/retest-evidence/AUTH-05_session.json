@@ -1,8 +1,0 @@
-{
-  "status": 200,
-  "body": {
-    "email": "qa@example.invalid",
-    "production": false
-  },
-  "passed": true
-}

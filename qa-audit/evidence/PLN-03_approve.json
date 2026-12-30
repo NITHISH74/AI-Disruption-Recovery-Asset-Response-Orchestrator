@@ -1,7 +1,0 @@
-{
-  "status": 409,
-  "body": {
-    "detail": "Plan blocked. Crew duty coverage insufficient"
-  },
-  "passed": true
-}
