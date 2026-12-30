@@ -339,7 +339,7 @@ def simulate(inv, impact, event, ordered, code, cancel_ids, fastest=False):
                 hours += delay
                 weighted += delay*({'medic':3,'gold':2,'silver':1.5}.get(b['tier'],1))
         for source,connection in inbound:
-            if source not in inv.arr or not inv.connects(source,inv.arr[source],connection,canceled,delays):
+            if source not in inv.arr or not inv.connects(source,inv.arr[source]+delays.get(source,0),connection,canceled,delays):
                 missed += 1
     unassigned = sum(counts.values())-len(assigned)
     violations = [k for k,d in delays.items() if k in inv.margins and d>inv.margins[k]]

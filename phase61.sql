@@ -36,6 +36,12 @@ BEGIN
    SELECT g.value, g.ordinality::integer INTO grp,group_no
      FROM jsonb_array_elements(coalesce(opt->'groups','[]'::jsonb)) WITH ORDINALITY g(value,ordinality)
      WHERE coalesce(g.value->'booking_ids','[]'::jsonb) ? b.id ORDER BY g.ordinality LIMIT 1;
+   IF grp IS NULL AND cardinality(b.leg_ids)>0 THEN
+     UPDATE public.bookings SET status='canceled' WHERE id=b.id;
+     changes=changes||jsonb_build_array(jsonb_build_object('booking_id',b.id,'passenger_id',b.passenger_id,
+        'from_vehicle',b.vehicle_id,'to_vehicle',NULL,'mode',NULL));
+     CONTINUE;
+   END IF;
    IF grp ? 'leg_ids' OR cardinality(b.leg_ids)>0 OR grp ? 'previous_legs' THEN
      SELECT ARRAY(SELECT jsonb_array_elements_text(coalesce(grp->'leg_ids',jsonb_build_array(grp->>'vehicle_id')))) INTO legs;
      IF cardinality(legs) NOT BETWEEN 1 AND 3 OR legs && affected
@@ -60,7 +66,7 @@ BEGIN
                CASE WHEN a.mode<>z.mode THEN coalesce((st#>>'{event,constraints,mode_change_min}')::integer,30) ELSE 0 END))>z.dep_at)
         THEN RAISE EXCEPTION 'Itinerary unavailable'; END IF;
      UPDATE public.vehicles SET available_seats=available_seats-1 WHERE id=ANY(legs);
-     UPDATE public.bookings SET vehicle_id=full_path[1],status='rebooked',rebooked_to_vehicle_id=full_path[1],leg_ids=full_path WHERE id=b.id;
+     UPDATE public.bookings SET vehicle_id=full_path[1],status='rebooked',rebooked_to_vehicle_id=legs[1],leg_ids=full_path WHERE id=b.id;
      changes=changes||jsonb_build_array(jsonb_build_object('booking_id',b.id,'passenger_id',b.passenger_id,
         'from_vehicle',b.vehicle_id,'to_vehicle',legs[1],'mode',(SELECT mode FROM public.vehicles WHERE id=legs[1]),'leg_ids',to_jsonb(full_path)));
      CONTINUE;

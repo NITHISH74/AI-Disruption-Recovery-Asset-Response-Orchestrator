@@ -8,6 +8,19 @@ from fastapi.testclient import TestClient
 from app import access, main
 from app.engine import generate_options, compute_cascade, seed
 
+def test_session_capacity_preserves_live_tokens(monkeypatch):
+    clock=[0]
+    monkeypatch.setattr(access,'time',SimpleNamespace(monotonic=lambda:clock[0]))
+    sessions=access.SessionTokens()
+    for i in range(1024):
+        sessions.add(str(i))
+    with pytest.raises(HTTPException) as failure:
+        sessions.add('extra')
+    assert failure.value.status_code==503 and '0' in sessions
+    clock[0]=3600
+    sessions.add('extra')
+    assert '0' not in sessions and 'extra' in sessions
+
 
 def test_local_session_expires_and_logout_invalidates(monkeypatch):
     clock = [1]

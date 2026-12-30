@@ -1,0 +1,44 @@
+{
+  "browser": "159.0.4402.78",
+  "timing": {
+    "schedule": {
+      "requests": 40,
+      "workers": 4,
+      "p95_ms": 90.0,
+      "errors": 0
+    },
+    "crew": {
+      "requests": 40,
+      "workers": 4,
+      "p95_ms": 269.8,
+      "errors": 0
+    },
+    "storm planning": {
+      "requests": 12,
+      "workers": 1,
+      "p95_ms": 270.5,
+      "errors": 0
+    }
+  },
+  "viewports": [
+    {
+      "width": 375,
+      "height": 812,
+      "login_lcp_ms": 320,
+      "login_cls": 0
+    },
+    {
+      "width": 768,
+      "height": 1024,
+      "login_lcp_ms": 40,
+      "login_cls": 0
+    },
+    {
+      "width": 1440,
+      "height": 900,
+      "login_lcp_ms": 44,
+      "login_cls": 0
+    }
+  ],
+  "failures": []
+}

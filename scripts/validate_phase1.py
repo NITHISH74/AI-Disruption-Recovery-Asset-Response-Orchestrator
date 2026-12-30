@@ -86,6 +86,17 @@ def run():
                     if line.startswith('CREATE INDEX'):
                         db.execute(line)
                 assert db.execute("SELECT count(*) FROM pg_indexes WHERE schemaname='public' AND left(indexname,4)='syn_'").fetchone()[0]>=17
+            with psycopg.connect(url,sslmode='require') as db:
+                seed_demo=(ROOT/'scripts/add_demo_data.sql').read_text(encoding='utf-8').removeprefix('\ufeff')
+                seed_demo=seed_demo[seed_demo.index('BEGIN;')+len('BEGIN;'):seed_demo.rindex('COMMIT;')]
+                db.execute(seed_demo)
+                db.execute("UPDATE vehicles SET dep_at=dep_at-interval '1 day',arr_at=arr_at-interval '1 day',available_seats=42 WHERE id='DEMO7-SVC-001'")
+                db.execute("UPDATE crew SET duty_start=duty_start-interval '1 day' WHERE id='DEMO7-CREW-001'")
+                db.execute(seed_demo)
+                assert db.execute("""SELECT available_seats,dep_at>(now() AT TIME ZONE 'UTC')::date,
+                    dep_at-duty_start=interval '2 hours' FROM vehicles,crew
+                    WHERE vehicles.id='DEMO7-SVC-001' AND crew.id='DEMO7-CREW-001'""").fetchone()==(42,True,True)
+                db.rollback()
             server = subprocess.Popen([binaries['postgrest']], cwd=base, env=env)
             try:
                 with httpx.Client(trust_env=False) as client:
@@ -238,6 +249,20 @@ def worker(stage):
         assert response.status_code==200,response.text[:160]
         updated=response.json()['executed']['changes']
         assert len(updated)==len(changes) and all(c['leg_ids']==['T1','T4','T3'] for c in updated)
+        with psycopg.connect(os.environ['DATABASE_URL'],sslmode='require') as db:
+            from psycopg.types.json import Jsonb
+            ids=[c['booking_id'] for c in updated]
+            assert all(c['to_vehicle']=='T4' for c in updated)
+            assert db.execute("SELECT DISTINCT vehicle_id,rebooked_to_vehicle_id FROM bookings WHERE id=ANY(%s)",(ids,)).fetchall()==[('T1','T4')]
+            state={'created_at':datetime.now(timezone.utc).isoformat(),'plan_version':1,
+                   'event':{'type':'engine','duration_h':1},'impact':{'affected_vehicles':['T4']},
+                   'options':[{'option_id':'B','cancel_ids':['T4'],'groups':[]}]}
+            db.execute("INSERT INTO incidents(id,status,state) VALUES ('QA-UNGROUPED','awaiting_approval',%s)",(Jsonb(state),))
+            db.execute("INSERT INTO decisions(incident_id,action,option_id,plan_version) VALUES ('QA-UNGROUPED','approve','B',1)")
+            ungrouped=db.execute("SELECT public.syncria_execute_plan('QA-UNGROUPED','B')").fetchone()[0]['changes']
+            assert {c['booking_id'] for c in ungrouped}==set(ids)
+            assert all(c['from_vehicle']=='T4' and c['to_vehicle'] is None for c in ungrouped)
+            db.rollback()
         print('Mixed-mode PostgreSQL itinerary and middle-leg exchange passed',flush=True)
 
         main.store.pool.close()

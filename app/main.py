@@ -456,25 +456,24 @@ async def protect_dashboard(request: Request, call_next):
         protected=False  # Endpoints enforce booking scope or a controller session.
     # A same-origin browser uses the HttpOnly cookie. Keep explicit bearer
     # tokens authoritative, including the narrower passenger capabilities.
-    if (PRODUCTION or request.headers.get('x-syncria-browser')=='1') and 'authorization' not in request.headers and request.cookies.get('syncria_session'):
-        if request.method not in ('GET','HEAD','OPTIONS') and request.headers.get('sec-fetch-site') in ('cross-site','same-site'):
-            return JSONResponse({'detail':'Use the application origin'},status_code=403)
-        try:
-            bearer=('Bearer '+request.cookies['syncria_session']).encode('ascii')
-        except UnicodeError:
-            return JSONResponse({'detail':'Invalid session'},status_code=401)
-        request.scope['headers']=[*request.scope['headers'],(b'authorization',bearer)]
     status=500
     try:
+        if (PRODUCTION or request.headers.get('x-syncria-browser')=='1') and 'authorization' not in request.headers and request.cookies.get('syncria_session'):
+            if request.method not in ('GET','HEAD','OPTIONS') and request.headers.get('sec-fetch-site') in ('cross-site','same-site'):
+                raise HTTPException(403,'Use the application origin')
+            try:
+                bearer=('Bearer '+request.cookies['syncria_session']).encode('ascii')
+            except UnicodeError:
+                raise HTTPException(401,'Invalid session') from None
+            request.scope['headers']=[*request.scope['headers'],(b'authorization',bearer)]
         if protected and os.getenv('REQUIRE_CONTROLLER_LOGIN','1')=='1':
             token=request.headers.get('authorization') or ('Bearer '+request.cookies.get('syncria_session',''))
-            try:
-                await asyncio.to_thread(authorize,token,method=request.method,path=path)
-            except HTTPException as exc:
-                status=exc.status_code
-                return JSONResponse({'detail':exc.detail},status_code=status,headers={'X-Request-ID':request_id})
+            await asyncio.to_thread(authorize,token,method=request.method,path=path)
         response=await call_next(request)
         status=response.status_code
+    except HTTPException as exc:
+        status=exc.status_code
+        response=JSONResponse({'detail':exc.detail},status_code=status,headers=exc.headers)
     finally:
         route=getattr(request.scope.get('route'),'path','unknown')
         duration=time.monotonic()-start
@@ -834,8 +833,10 @@ def graph_decision(id, data, authorization):
 def fresh_review(id: str):
     with incident_guard(id):
         state=load(id)
-        if state['status']!='expired':
-            raise HTTPException(409,'Only expired plans need fresh review')
+        blocked=state['status']=='awaiting_approval' and state.get('reject_count',0)>=2 and not any(
+            option.get('approvable',True) and option['crew_safe'] for option in state['options'])
+        if state['status']!='expired' and not blocked:
+            raise HTTPException(409,'Only expired or locked plans without a crew-safe option need fresh review')
         configure(state['event'])
         event=state['event']
         event['expected_end']=(datetime.fromisoformat(event['window_start'])+timedelta(hours=event['duration_h'])).isoformat()

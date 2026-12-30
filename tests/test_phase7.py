@@ -103,6 +103,22 @@ def test_replan_without_id_targets_latest_pending_incident(tmp_path,monkeypatch)
     assert response.status_code==200,response.text
     assert response.json()['id']==incident and response.json()['plan_version']==2
 
+def test_locked_unsafe_plan_can_request_fresh_review(tmp_path,monkeypatch):
+    store,client,auth=context(tmp_path,monkeypatch)
+    incident=client.post('/api/incidents',headers=auth,json={
+        'event':{'type':'storm','constraints':{'budget_usd':0}}}).json()['incident_id']
+    url='/api/incidents/'+incident
+    for _ in range(2):
+        rejected=client.post(url+'/decision',headers=auth,json={'action':'reject'})
+        assert rejected.status_code==200,rejected.text
+    blocked=rejected.json()
+    assert not any(o['approvable'] for o in blocked['options'])
+    response=client.post(url+'/review',headers=auth)
+    assert response.status_code==200,response.text
+    planned=response.json()
+    assert planned['reject_count']==0 and planned['plan_version']==blocked['plan_version']+1
+    assert not store.audit_data(incident)['executions']
+
 def test_audit_replan_timeline_and_roi_not_double_counted(tmp_path,monkeypatch):
     store,client,auth=context(tmp_path,monkeypatch)
     incident=client.post('/api/incidents',headers=auth,json={'event':{'type':'storm'}}).json()['incident_id']

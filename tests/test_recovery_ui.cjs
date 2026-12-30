@@ -32,6 +32,11 @@ state.reject_count=2
 ctx.renderPlans()
 assert.equal(ctx.selected,'B')
 assert.equal($('#approve').disabled,false)
+state.options=state.options.map(o=>({...o,crew_safe:false,approvable:false}))
+ctx.renderPlans()
+assert.equal(ctx.selected,'B')
+assert.equal($('#approve').disabled,true)
+assert.match($('#fresh-review').textContent,/Start fresh review/)
 $('#what-if-target').value='rail'
 $('#what-if-seats').value='0'
 $('#plan-budget').value='0'

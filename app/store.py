@@ -132,7 +132,7 @@ class SQLiteStore:
                             vehicles[key]['available_seats']-=1
                         legs=old[:i]+replacement+old[i+1:]
                         saved=json.loads(db.execute('SELECT data FROM domain_bookings WHERE id=?',(booking['booking_id'],)).fetchone()[0])
-                        saved.update(vehicle_id=legs[0],status='rebooked',rebooked_to=legs[0],leg_ids=legs)
+                        saved.update(vehicle_id=legs[0],status='rebooked',rebooked_to=replacement[0],leg_ids=legs)
                         db.execute('UPDATE domain_bookings SET data=? WHERE id=?',(json.dumps(saved),booking['booking_id']))
                         changes.append(dict(booking_id=booking['booking_id'],passenger_id=booking['id'],
                                             from_vehicle=source,to_vehicle=replacement[0],mode=proposed['mode'],leg_ids=legs))
@@ -154,7 +154,7 @@ class SQLiteStore:
                         fits=contiguous and proposed is not None and proposed['available_seats']>=len(ids) and all(eligible(proposed,vehicles[ordered_bookings[i]['vehicle_id']]) for i in indexes)
                         attempted[group_index]=bool(fits)
                     if eligible(proposed,original) and proposed['available_seats']>0: target=proposed
-                if target is None:
+                if target is None and not booking.get('leg_ids'):
                     candidates=sorted((v for v in vehicles.values() if eligible(v,original) and v['available_seats']>0),key=lambda v:(v['mode']!=original['mode'],v['departure'],v['id']))
                     target=candidates[0] if candidates else None
                 if target:
@@ -431,7 +431,9 @@ class SupabaseStore:
         lookup={v['id']:v for v in vehicles}
         crew=[]
         for a in assignments:
-            c=crew_by_id[a['crew_id']]; v=lookup[a['vehicle_id']]
+            c=crew_by_id.get(a['crew_id']); v=lookup.get(a['vehicle_id'])
+            if c is None or v is None:
+                continue
             start=datetime.fromisoformat(c['duty_start'].replace('Z','+00:00')); departure=datetime.fromisoformat(v['departure'].replace('Z','+00:00'))
             remaining=(start+timedelta(hours=float(c['duty_limit_hours']))-departure).total_seconds()/3600
             crew.append({'name':c['name'],'vehicle_id':v['id'],'remaining_hours':remaining,'duty_start':c['duty_start'],'duty_limit_hours':float(c['duty_limit_hours'])})

@@ -65,6 +65,21 @@ def test_dynamic_cancellations_and_strict_roster():
     assert not any(o['approvable'] for o in generate_options(impact,event,vs))
 
 
+def test_native_shared_pool_keeps_bookings_with_different_time_windows():
+    native=pytest.importorskip('_syncria_native')
+    services=[(0,100,0,0,1,0,False,False),(100,200,0,0,1,0,False,False),
+              (150,250,1,0,1,0,False,False)]
+    allocator=native.SeatAllocator(services,[[2]])
+    assert allocator.allocate([(0,None),(1,None)], [[(0,0,False)],[(0,0,False)],[]],
+                              [True,True,False],[0,0,0],1,80,0,0,False)==[(1,2)]
+
+
+def test_native_inbound_connections_use_delayed_arrival():
+    native=pytest.importorskip('_syncria_native')
+    services=[(0,60,3,0,1,0,False,False),(100,200,3,1,2,0,False,False)]
+    assert native.measure_option(services,[],[],[False,False],[30,0],[(0,1)],20,20)[2]==1
+
+
 def test_native_plans_match_python(monkeypatch):
     native = pytest.importorskip('_syncria_native')
     assert hasattr(native, 'scan_cascade') and hasattr(native, 'index_routes')

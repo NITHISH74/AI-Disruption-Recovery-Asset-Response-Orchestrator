@@ -1,5 +1,5 @@
 -- Optional additive synthetic data for the Syncria demo Supabase project.
--- Reserved DEMO7-* identifiers make repeated runs safe; no existing rows are updated.
+-- Reserved DEMO7-* identifiers allow scheduled synthetic services and their crew to be refreshed.
 -- Run only on an isolated synthetic-data project, never on real passenger data.
 BEGIN;
 INSERT INTO public.vehicles (id,mode,no,from_hub,to_hub,dep_at,arr_at,capacity,available_seats,asset_id)
@@ -10,7 +10,9 @@ SELECT 'DEMO7-SVC-'||lpad(n::text,3,'0'), CASE WHEN n<=20 THEN 'flight' ELSE 'tr
  (date_trunc('day',now() AT TIME ZONE 'UTC')+interval '6 hours'+(n-1)*interval '20 minutes') AT TIME ZONE 'UTC',
  (date_trunc('day',now() AT TIME ZONE 'UTC')+interval '8 hours'+(n-1)*interval '20 minutes') AT TIME ZONE 'UTC',
  180,160, CASE WHEN n<=8 THEN 'RW-17R' WHEN n<=20 THEN 'RW-35L' WHEN n<=25 THEN 'S-12' ELSE 'TS-09' END
-FROM generate_series(1,30) n ON CONFLICT (id) DO NOTHING;
+FROM generate_series(1,30) n ON CONFLICT (id) DO UPDATE
+SET dep_at=EXCLUDED.dep_at,arr_at=EXCLUDED.arr_at
+WHERE vehicles.status='scheduled';
 
 INSERT INTO public.passengers (id,name,tier,language)
 SELECT 'DEMO7-PAX-'||lpad(n::text,4,'0'), 'Synthetic Traveler '||n,
@@ -33,4 +35,10 @@ INSERT INTO public.crew_assignments (crew_id,vehicle_id,role)
 SELECT 'DEMO7-CREW-'||lpad(n::text,3,'0'), 'DEMO7-SVC-'||lpad(n::text,3,'0'),
  CASE WHEN n<=20 THEN 'pilot' ELSE 'train_driver' END
 FROM generate_series(1,30) n ON CONFLICT DO NOTHING;
+UPDATE public.crew c
+SET duty_start=v.dep_at-interval '2 hours'
+FROM public.crew_assignments a JOIN public.vehicles v ON v.id=a.vehicle_id
+WHERE c.id=a.crew_id AND v.status='scheduled'
+  AND c.id ~ '^DEMO7-CREW-[0-9]{3}$'
+  AND v.id=replace(c.id,'DEMO7-CREW-','DEMO7-SVC-');
 COMMIT;

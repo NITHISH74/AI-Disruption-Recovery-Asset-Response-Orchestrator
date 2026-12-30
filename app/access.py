@@ -17,9 +17,12 @@ class SessionTokens:
             now = time.monotonic()
             while self.expires:
                 first = next(iter(self.expires))
-                if self.expires[first] > now and len(self.expires) < 1024:
+                if self.expires[first] > now:
                     break
                 del self.expires[first]
+            if len(self.expires) >= 1024 and token not in self.expires:
+                raise HTTPException(503, 'Local session capacity reached. Try again after another session ends.')
+            self.expires.pop(token,None)
             self.expires[token] = now + 3600
 
     def __contains__(self, token):

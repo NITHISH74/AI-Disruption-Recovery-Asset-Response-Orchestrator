@@ -66,7 +66,10 @@ impl SeatAllocator {
                 }
                 let mut selected: Option<usize> = None;
                 for &(route, cursor, cross_mode) in &pools[source] {
-                    while let Some(&target) = self.routes[route].get(cursors[cursor]) {
+                    while self.routes[route].get(cursors[cursor]).is_some_and(|&id| seats[id] == 0) {
+                        cursors[cursor] += 1;
+                    }
+                    for &target in &self.routes[route][cursors[cursor]..] {
                         let wait = self.services[target].0 - self.services[source].0;
                         if wait > 0.0 && wait <= max_wait && (!cross_mode || wait >= transfer) && seats[target] > 0 {
                             if let Some(previous) = selected {
@@ -83,7 +86,6 @@ impl SeatAllocator {
                             }
                             break;
                         }
-                        cursors[cursor] += 1;
                     }
                 }
                 if let Some(target) = selected {
@@ -247,7 +249,7 @@ fn measure_option(
             }
         }
         for (source, next) in inbound {
-            if !matches!((source, next), (Some(a), Some(b)) if connects(a, services[a].1, b)) {
+            if !matches!((source, next), (Some(a), Some(b)) if connects(a, services[a].1 + delays[a], b)) {
                 missed += 1;
             }
         }
