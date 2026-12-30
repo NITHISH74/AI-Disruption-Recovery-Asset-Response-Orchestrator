@@ -14,7 +14,7 @@ def context(tmp_path, monkeypatch):
     monkeypatch.delenv('ENABLE_LEGACY_FLOW',raising=False)
     for key in ('GEMINI_API_KEY','GROQ_API_KEY','OPENAI_API_KEY','ANTHROPIC_API_KEY','LLM_MODEL','LLM_FALLBACK','LLM_MODEL_PRIORITY','LLM_MAX_CALLS','LLM_MAX_TOKENS'):
         monkeypatch.delenv(key,raising=False)
-    monkeypatch.setattr(llm,'_failures',0)
+    monkeypatch.setattr(llm,'_circuits',{})
     store=SQLiteStore(); v,b,c=store.network_data()
     monkeypatch.setattr(main,'store',store); monkeypatch.setattr(main,'vehicles',v); monkeypatch.setattr(main,'passengers',b); monkeypatch.setattr(main,'crew',c)
     return TestClient(main.app),store
@@ -50,7 +50,7 @@ def test_budget_guard_logs_and_flow_continues(context,monkeypatch):
         row=db.execute('SELECT outcome,cache_hit FROM llm_usage WHERE incident_id=?',(incident,)).fetchone()
         warning=db.execute("SELECT message FROM agent_log WHERE incident_id=? AND step='budget'",(incident,)).fetchone()
     assert row['outcome']=='budget' and not row['cache_hit'] and 'budget' in warning['message'].lower()
-    auth={'Authorization':'Bearer '+client.post('/api/login',json={'email':'controller@syncria.ai','password':'syncria123'}).json()['token']}
+    auth={'Authorization':'Bearer '+client.post('/api/login',json={'email':'controller@syncria.ai','password':'test-secret'}).json()['token']}
     # Do not launch an optional background text task while checking the core flow.
     monkeypatch.delenv('GEMINI_API_KEY')
     result=client.post('/api/incidents/'+incident+'/decision',headers=auth,json={'action':'approve','option_id':'B'})
@@ -86,11 +86,11 @@ def test_failover_records_attempts_and_caches_fallback(context,monkeypatch):
     calls=[]
     def provider(model,*args):
         calls.append(model)
-        if model=='gemini-2.0-flash': raise TimeoutError('offline')
+        if model.startswith('gemini-'): raise TimeoutError('offline')
         return 'fallback provider',7,3
     monkeypatch.setattr(llm,'_provider_request',provider)
     assert llm.get_llm('role','slice','template',incident_id='inc-fail',agent='planner')=='fallback provider'
-    assert calls==['gemini-2.0-flash','gemini-2.0-flash','llama-3.3-70b-versatile']
+    assert calls==['gemini-3.8-flash','gemini-2.5-flash','openai/gpt-oss-120b']
     assert llm.get_llm('role','slice','template',incident_id='inc-repeat',agent='planner')=='fallback provider'
     assert len(calls)==3
     with store.connect() as db: rows=db.execute('SELECT outcome,prompt_tokens,completion_tokens,cost_usd FROM llm_usage ORDER BY id').fetchall()
@@ -174,7 +174,7 @@ def test_cache_hit_available_without_keys_even_with_open_circuit(context,monkeyp
     monkeypatch.setenv('GEMINI_API_KEY','test-only');monkeypatch.setenv('LLM_FALLBACK','')
     calls=[];monkeypatch.setattr(llm,'_provider_request',lambda *_:(calls.append(1) or ('cached text',10,3)))
     assert llm.get_llm('system','same','fallback',incident_id='first')=='cached text'
-    monkeypatch.delenv('GEMINI_API_KEY');monkeypatch.setattr(llm,'_failures',3)
+    monkeypatch.delenv('GEMINI_API_KEY');monkeypatch.setattr(llm,'_circuits',{llm.DEFAULT_MODEL:(3,float('inf'))})
     assert llm.get_llm('system','same','fallback',incident_id='second')=='cached text'
     assert len(calls)==1
     with store.connect() as db: assert db.execute("SELECT cache_hit FROM llm_usage WHERE incident_id='second'").fetchone()[0]==1
@@ -190,3 +190,48 @@ def test_notification_templates_share_cache_across_incidents(context,monkeypatch
     with store.connect() as db:
         rows=db.execute("SELECT cache_hit FROM llm_usage WHERE incident_id='second' AND agent='communicator'").fetchall()
     assert len(rows)==2 and all(r[0]==1 for r in rows)
+
+
+def test_full_route_recovers_after_three_errors_and_invalid_output(context,monkeypatch):
+    for provider in ('GEMINI','OPENROUTER','GROQ'):
+        monkeypatch.setenv(provider+'_API_KEY','test')
+    calls=[]
+    def request(model,*args):
+        calls.append(model)
+        if len(calls)<=3: raise TimeoutError()
+        return ('bad' if len(calls)==4 else 'ok',5,5)
+    monkeypatch.setattr(llm,'_provider_request',request)
+    assert llm.get_llm('system','prompt','template',free_only=True,validator=lambda v:v=='ok')=='ok'
+    assert calls==['gemini-3.8-flash','gemini-2.5-flash','openrouter/free','openai/gpt-oss-120b','openai/gpt-oss-20b']
+
+
+def test_openrouter_free_only(context,monkeypatch):
+    import httpx
+    monkeypatch.setenv('OPENROUTER_API_KEY','test')
+    def post(url,**kwargs):
+        assert url=='https://openrouter.ai/api/v1/chat/completions'
+        body=kwargs['json']
+        assert body['model']=='openrouter/free'
+        assert not any(body['provider']['max_price'].values())
+        return httpx.Response(200,request=httpx.Request('POST',url),
+            json={'choices':[{'message':{'content':'ok'}}],'usage':{'prompt_tokens':2,'completion_tokens':1}})
+    monkeypatch.setattr(llm.httpx,'post',post)
+    assert llm.get_llm('role','hello','fallback',free_only=True)=='ok'
+    monkeypatch.setenv('LLM_MODEL','openrouter/auto')
+    monkeypatch.setenv('LLM_FALLBACK','')
+    assert llm.get_llm('role','different','fallback',free_only=True)=='fallback'
+
+
+def test_timeout_skips_repeated_waits_across_agents(context,monkeypatch):
+    import httpx
+    monkeypatch.setenv('GEMINI_API_KEY','offline')
+    calls=[]
+    def provider(model,system,text):
+        calls.append(model)
+        if model==llm.DEFAULT_MODEL:
+            raise httpx.ReadTimeout('fixture')
+        return 'ok',10,1
+    monkeypatch.setattr(llm,'_provider_request',provider)
+    for agent in ('detector','planner'):
+        assert llm.get_llm(agent,'evidence','template',incident_id='test-timeout',agent=agent)=='ok'
+    assert calls==[llm.DEFAULT_MODEL,'gemini-2.5-flash','gemini-2.5-flash']

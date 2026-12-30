@@ -88,7 +88,9 @@ def test_supabase_repository_crud_and_network_mapping(monkeypatch):
     c.tables['bookings']=[{'id':b['booking_id'],'passenger_id':b['id'],'vehicle_id':b['vehicle_id'],'pnr':b['pnr'],'tier':b['tier'],'fare':b['fare'],'connecting_vehicle_id':b['connecting_vehicle_id']} for b in bookings]
     c.tables['crew']=[{'id':str(n),'name':p['name'],'duty_start':(datetime.fromisoformat(vehicles[n]['departure'])-timedelta(hours=12-p['remaining_hours'])).isoformat(),'duty_limit_hours':12} for n,p in enumerate(crew)]
     c.tables['crew_assignments']=[{'crew_id':str(n),'vehicle_id':p['vehicle_id']} for n,p in enumerate(crew)]
+    from contextlib import nullcontext
     store=SupabaseStore(c); network=store.network_data()
+    monkeypatch.setattr(store,'incident_guard',lambda _:nullcontext())
     assert len(network[0])==60 and len(network[1])==1500 and len(network[2])==30
     monkeypatch.setattr(main,'store',store); monkeypatch.setattr(main,'vehicles',network[0]); monkeypatch.setattr(main,'passengers',network[1]); monkeypatch.setattr(main,'crew',network[2]); monkeypatch.delenv('ENABLE_LEGACY_FLOW',raising=False)
     response=client.post('/api/incidents',json={'event':{'type':'storm'}})

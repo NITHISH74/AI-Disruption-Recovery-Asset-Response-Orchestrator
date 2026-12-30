@@ -6,6 +6,12 @@ from decimal import Decimal
 
 # model: (provider, input USD / 1K, output USD / 1K)
 MODELS = {
+    # Free-tier aliases assume provider accounts with billing disabled.
+    'gemini-3.8-flash': ('gemini', Decimal('0'), Decimal('0')),
+    'gemini-2.5-flash': ('gemini', Decimal('0'), Decimal('0')),
+    'openrouter/free': ('openrouter', Decimal('0'), Decimal('0')),
+    'openai/gpt-oss-120b': ('groq', Decimal('0'), Decimal('0')),
+    'openai/gpt-oss-20b': ('groq', Decimal('0'), Decimal('0')),
     'gemini-2.0-flash': ('gemini', Decimal('0'), Decimal('0')),
     'gemini-2.0-flash-paid': ('gemini', Decimal('0.00010'), Decimal('0.00040')),
     'llama-3.3-70b-versatile': ('groq', Decimal('0'), Decimal('0')),

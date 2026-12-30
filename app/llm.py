@@ -3,14 +3,19 @@
 All paid requests require an atomic usage reservation. If accounting is unavailable,
 we fail closed to the caller's template instead of making an unmetered request.
 """
+import time
 import hashlib, json, logging, os, sqlite3, threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from contextlib import contextmanager
 import httpx
+from . import monitoring
 from .llm_prices import MODELS, cost_usd
 
-_failures = 0
-_lock = threading.RLock()  # Single-flight cache and circuit breaker within this process.
+_locks = [threading.Lock() for _ in range(64)]
+_circuits = {}
+DEFAULT_MODEL='gemini-3.8-flash'
+DEFAULT_FALLBACK='gemini-2.5-flash,openrouter/free,openai/gpt-oss-120b,openai/gpt-oss-20b'
 _logger = logging.getLogger(__name__)
 _ROOT = Path(__file__).resolve().parent.parent
 _MAX_OUTPUT = 1024
@@ -40,10 +45,16 @@ class _SQLiteAccounting:
             CREATE TABLE IF NOT EXISTS llm_usage (id INTEGER PRIMARY KEY AUTOINCREMENT,incident_id TEXT NOT NULL,agent TEXT NOT NULL,model TEXT NOT NULL,prompt_tokens INTEGER,completion_tokens INTEGER,cost_usd NUMERIC,cache_hit INTEGER NOT NULL DEFAULT 0,at TEXT NOT NULL,outcome TEXT NOT NULL DEFAULT 'live',reserved_tokens INTEGER NOT NULL DEFAULT 0);
             CREATE INDEX IF NOT EXISTS llm_usage_incident_idx ON llm_usage(incident_id,id);
             ''')
+    @contextmanager
     def connect(self):
-        db = sqlite3.connect(self.path, timeout=10)
-        db.row_factory = sqlite3.Row
-        return db
+        db=sqlite3.connect(self.path,timeout=10)
+        db.row_factory=sqlite3.Row
+        try:
+            with db:
+                yield db
+        finally:
+            db.close()
+
     def cache_get(self, key):
         with self.connect() as db:
             row = db.execute('SELECT response FROM llm_cache WHERE cache_key=? AND expires_at>?', (key, _now().isoformat())).fetchone()
@@ -95,30 +106,38 @@ class _SupabaseAccounting:
 
 
 def _accounting():
-    backend=os.getenv('DB_BACKEND','supabase').lower()
+    backend=os.getenv('DB_BACKEND','sqlite').lower()
     if backend=='sqlite': return _SQLiteAccounting()
     if backend=='supabase': return _SupabaseAccounting()
     raise ValueError('Unknown DB_BACKEND')
 
 
 def _provider_key(provider):
-    return os.getenv({'gemini':'GEMINI_API_KEY','groq':'GROQ_API_KEY','openai':'OPENAI_API_KEY','anthropic':'ANTHROPIC_API_KEY'}[provider], '')
+    return os.getenv({'gemini':'GEMINI_API_KEY','groq':'GROQ_API_KEY','openrouter':'OPENROUTER_API_KEY','openai':'OPENAI_API_KEY','anthropic':'ANTHROPIC_API_KEY'}[provider], '')
 
 
 def _provider_request(model, system, text):
     provider=MODELS[model][0]; key=_provider_key(provider)
     remote_model=model.removesuffix('-paid')
     if provider=='gemini':
-        r=httpx.post(f'https://generativelanguage.googleapis.com/v1beta/models/{remote_model}:generateContent',params={'key':key},json={'systemInstruction':{'parts':[{'text':system}]},'contents':[{'parts':[{'text':text}]}],'generationConfig':{'maxOutputTokens':_MAX_OUTPUT}},timeout=20)
+        r=httpx.post(f'https://generativelanguage.googleapis.com/v1beta/models/{remote_model}:generateContent',headers={'x-goog-api-key':key},json={'systemInstruction':{'parts':[{'text':system}]},'contents':[{'parts':[{'text':text}]}],'generationConfig':{'maxOutputTokens':_MAX_OUTPUT}},timeout=10)
         r.raise_for_status(); data=r.json(); value=data['candidates'][0]['content']['parts'][0]['text'].strip()
         usage=data.get('usageMetadata') or {}; prompt=usage.get('promptTokenCount'); total=usage.get('totalTokenCount'); completion=(total-prompt) if total is not None and prompt is not None else usage.get('candidatesTokenCount')
-    elif provider in ('openai','groq'):
-        url='https://api.openai.com/v1/chat/completions' if provider=='openai' else 'https://api.groq.com/openai/v1/chat/completions'
-        r=httpx.post(url,headers={'Authorization':'Bearer '+key},json={'model':remote_model,'messages':[{'role':'system','content':system},{'role':'user','content':text}],'max_tokens':_MAX_OUTPUT},timeout=20)
+    elif provider in ('openai','groq','openrouter'):
+        url={'openai':'https://api.openai.com/v1/chat/completions',
+             'groq':'https://api.groq.com/openai/v1/chat/completions',
+             'openrouter':'https://openrouter.ai/api/v1/chat/completions'}[provider]
+        body={'model':remote_model,'messages':[{'role':'system','content':system},
+              {'role':'user','content':text}],'max_tokens':_MAX_OUTPUT}
+        if provider=='openrouter':
+            if remote_model!='openrouter/free':
+                raise ValueError('Only the free router is allowed')
+            body['provider']={'max_price':{'prompt':0,'completion':0,'request':0}}
+        r=httpx.post(url,headers={'Authorization':'Bearer '+key},json=body,timeout=10)
         r.raise_for_status(); data=r.json(); value=data['choices'][0]['message']['content'].strip()
         usage=data.get('usage') or {}; prompt=usage.get('prompt_tokens'); completion=usage.get('completion_tokens')
     else:
-        r=httpx.post('https://api.anthropic.com/v1/messages',headers={'x-api-key':key,'anthropic-version':'2023-06-01'},json={'model':remote_model,'system':system,'messages':[{'role':'user','content':text}],'max_tokens':_MAX_OUTPUT},timeout=20)
+        r=httpx.post('https://api.anthropic.com/v1/messages',headers={'x-api-key':key,'anthropic-version':'2023-06-01'},json={'model':remote_model,'system':system,'messages':[{'role':'user','content':text}],'max_tokens':_MAX_OUTPUT},timeout=10)
         r.raise_for_status(); data=r.json(); value=''.join(part.get('text','') for part in data.get('content',[]) if part.get('type')=='text').strip()
         usage=data.get('usage') or {}; prompt=usage.get('input_tokens'); completion=usage.get('output_tokens')
     if not value: raise ValueError('Empty model response')
@@ -132,14 +151,13 @@ def get_llm(system, text, fallback, *, incident_id=None, agent='unknown', priori
     Calls are reserved per attempt; cache hits and templates do not consume the live
     budget. Token reservations are conservative estimates, not provider quotas.
     """
-    global _failures
     incident=incident_id or '__unscoped__'
-    primary=(os.getenv('LLM_MODEL_PRIORITY') if priority else None) or os.getenv('LLM_MODEL','gemini-2.0-flash')
-    secondary=os.getenv('LLM_FALLBACK','llama-3.3-70b-versatile')
-    models=list(dict.fromkeys(m for m in (primary,secondary) if m))
+    primary=(os.getenv('LLM_MODEL_PRIORITY') if priority else None) or os.getenv('LLM_MODEL',DEFAULT_MODEL)
+    secondary=os.getenv('LLM_FALLBACK',DEFAULT_FALLBACK)
+    models=list(dict.fromkeys(m.strip() for m in (primary,*secondary.split(',')) if m.strip()))
     if free_only: models=[m for m in models if m in MODELS and all(rate == 0 for rate in MODELS[m][1:])]
     try:
-        with _lock:
+        with _locks[hash((system,text))%len(_locks)]:
             db=_accounting()
             # A deliberately selected paid model must not be silently replaced by
             # an older free fallback cache when its own key is configured.
@@ -150,8 +168,6 @@ def get_llm(system, text, fallback, *, incident_id=None, agent='unknown', priori
                 if cached is not None and (validator is None or validator(cached)):
                     db.record(incident,agent,model,'cache',True)
                     return cached
-            if _failures >= 3:
-                db.record(incident,agent,primary,'circuit'); return fallback
             calls,tokens=_limits()
             # UTF-8 byte count + message framing + max output is deliberately conservative.
             reservation=len(system.encode('utf-8'))+len(text.encode('utf-8'))+256+_MAX_OUTPUT
@@ -165,32 +181,42 @@ def get_llm(system, text, fallback, *, incident_id=None, agent='unknown', priori
                         db.record(incident,agent,model,'cache',True)
                         return cached
                 if not _provider_key(MODELS[model][0]): continue
-                for _ in range(2 if MODELS[model][0]=='gemini' else 1):
-                    if _failures >= 3: break
-                    row_id=db.reserve(incident,agent,model,reservation,calls,tokens)
-                    if row_id is None:
-                        db.record(incident,agent,model,'budget')
-                        try: db.warn(incident,agent)
-                        except Exception: _logger.warning('Could not write LLM budget warning')
-                        return fallback
-                    try:
-                        value,prompt,completion=_provider_request(model,system,text)
-                    except Exception:
-                        _failures+=1
-                        # A timed-out request may have incurred usage; retain its reservation.
-                        db.finish(row_id,'unknown')
-                        continue
-                    _failures=0
-                    if prompt is None or completion is None:
-                        db.finish(row_id,'unknown')
-                    else:
-                        db.finish(row_id,'live',prompt,completion,cost_usd(model,prompt,completion))
-                    # Never cache invalid structured agent responses.
-                    if validator is not None and not validator(value):
-                        db.record(incident,agent,model,'invalid')
-                        return fallback
-                    db.cache_put(cache_key(model,system,text),model,value)
-                    return value
+                failures,retry_at=_circuits.get(model,(0,0))
+                if time.monotonic()<retry_at:
+                    db.record(incident,agent,model,'circuit')
+                    continue
+                row_id=db.reserve(incident,agent,model,reservation,calls,tokens)
+                if row_id is None:
+                    monitoring.count('llm.budget_exhausted')
+                    db.record(incident,agent,model,'budget')
+                    try: db.warn(incident,agent)
+                    except Exception: _logger.warning('Could not write LLM budget warning')
+                    return fallback
+                try:
+                    value,prompt,completion=_provider_request(model,system,text)
+                except Exception as exc:
+                    monitoring.count('llm.failed.'+model)
+                    failures+=1
+                    # Do not make each agent in a workflow wait for the same
+                    # model timeout. Subsequent requests retry after the cooldown.
+                    pause=isinstance(exc,httpx.TimeoutException) or failures>=3
+                    _circuits[model]=(failures,time.monotonic()+30 if pause else 0)
+                    _logger.warning('LLM request failed for %s, trying next route',model)
+                    # A timed-out request may have incurred usage; retain its reservation.
+                    db.finish(row_id,'unknown')
+                    continue
+                _circuits.pop(model,None)
+                if prompt is None or completion is None:
+                    db.finish(row_id,'unknown')
+                else:
+                    db.finish(row_id,'live',prompt,completion,cost_usd(model,prompt,completion))
+                # Never cache invalid structured agent responses.
+                if validator is not None and not validator(value):
+                    db.record(incident,agent,model,'invalid')
+                    continue
+                monitoring.count('llm.accepted.'+model)
+                db.cache_put(cache_key(model,system,text),model,value)
+                return value
             db.record(incident,agent,primary,'template')
             return fallback
     except Exception as exc:

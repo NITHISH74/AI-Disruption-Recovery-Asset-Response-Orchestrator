@@ -37,12 +37,14 @@ def distance_km(vehicle):
 
 def regulatory_exposure(bookings,vehicles,event,option):
     by_vehicle={v['id']:v for v in vehicles}; per_person={}; details={}; unknown=set()
-    ordered=option.get('cancel_ids',[]); affected=option.get('_affected_vehicles',[])
+    ordered=set(option.get('cancel_ids',[])); affected=option.get('_affected_vehicles',[])
     for b in bookings:
         v=by_vehicle.get(b.get('vehicle_id'))
         if not v or v.get('mode')!='flight': continue
         canceled=v['id'] in ordered
-        if option['option_id']=='C':
+        if 'delay_minutes' in option:
+            delay=option['delay_minutes'].get(v['id'],0)/60
+        elif option['option_id']=='C':
             index=affected.index(v['id']) if v['id'] in affected else 0
             delay=0 if index<(len(affected)+1)//2 else 1
         else:

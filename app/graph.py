@@ -1,9 +1,9 @@
 """Deterministic LangGraph conductor with an explicit human interrupt."""
-import logging, os
+import os
 from typing import TypedDict, Any
 from langgraph.graph import StateGraph, START, END
 from langgraph.types import interrupt
-from langgraph.checkpoint.memory import MemorySaver
+import sqlite3
 
 class OpsState(TypedDict, total=False):
     incident_id: str
@@ -27,26 +27,33 @@ class OpsState(TypedDict, total=False):
     plan_version: int
     previous_pax: int
     savings: dict
+    triage: dict
+    memory: dict
+    notification_summary: dict
     agent_detector: dict
     agent_impact: dict
     agent_recommendation: dict
     restore: bool
-
-_connection=None
+    approval_deadline: str
 
 def make_checkpointer():
-    global _connection
-    if os.getenv('CHECKPOINTER','memory').lower() == 'postgres':
-        try:
-            import psycopg
-            from langgraph.checkpoint.postgres import PostgresSaver
-            url=os.environ['DATABASE_URL']
-            _connection=psycopg.connect(url,autocommit=True,connect_timeout=4,prepare_threshold=None)
-            saver=PostgresSaver(_connection); saver.setup()
-            return saver
-        except Exception as e:
-            logging.getLogger(__name__).warning('Postgres checkpoint unavailable (%s); using in-memory checkpoints', type(e).__name__)
-    return MemorySaver()
+    shared=os.getenv('DB_BACKEND','sqlite').lower()=='supabase'
+    backend=os.getenv('CHECKPOINTER') or ('postgres' if shared else 'sqlite')
+    if backend=='postgres':
+        import psycopg
+        from langgraph.checkpoint.postgres import PostgresSaver
+        conn=psycopg.connect(os.environ['DATABASE_URL'],autocommit=True,connect_timeout=8,prepare_threshold=None,sslmode='require')
+        conn.execute('CREATE SCHEMA IF NOT EXISTS syncria_checkpoints')
+        conn.execute('SET search_path TO syncria_checkpoints')
+        saver=PostgresSaver(conn)
+        saver.setup()
+        return saver
+    if shared or backend!='sqlite':
+        raise RuntimeError('Use postgres for Supabase or sqlite for local checkpoints')
+    from langgraph.checkpoint.sqlite import SqliteSaver
+    from pathlib import Path
+    path=os.getenv('SYNCRIA_DB',str(Path(__file__).resolve().parent.parent/'syncria.db'))
+    return SqliteSaver(sqlite3.connect(path+'.checkpoints.db',check_same_thread=False))
 
 def build_graph(detect, impact, plan, execute, notify):
     def detect_node(state):

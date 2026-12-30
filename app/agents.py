@@ -44,7 +44,7 @@ class BaseAgent:
             return False
     def run(self,inputs,incident_id):
         # No model call or accounting writes are needed when providers are absent.
-        if not any(os.getenv(key) for key in ('GEMINI_API_KEY','GROQ_API_KEY')): return None
+        if not any(os.getenv(key) for key in ('GEMINI_API_KEY','OPENROUTER_API_KEY','GROQ_API_KEY')): return None
         # The same exact evidence is checked before caching and again before use.
         system=('You are the '+self.role+'. Analyze the supplied deterministic tool results. '
                 'Return exactly one JSON object, no markdown, following this JSON schema: '

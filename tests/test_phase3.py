@@ -19,13 +19,13 @@ def setup(tmp_path,monkeypatch):
 def test_auth(setup):
     client,_=setup
     assert client.post('/api/login',json={'email':'controller@syncria.ai','password':'bad'}).status_code==401
-    response=client.post('/api/login',json={'email':'controller@syncria.ai','password':'syncria123'})
+    response=client.post('/api/login',json={'email':'controller@syncria.ai','password':'test-secret'})
     assert response.status_code==200
     assert client.get('/api/session',headers={'Authorization':'Bearer '+response.json()['token']}).status_code==200
 
 def test_reject_approve_persists_and_notifies(setup):
     client,store=setup
-    token=client.post('/api/login',json={'email':'controller@syncria.ai','password':'syncria123'}).json()['token']; auth={'Authorization':'Bearer '+token}
+    token=client.post('/api/login',json={'email':'controller@syncria.ai','password':'test-secret'}).json()['token']; auth={'Authorization':'Bearer '+token}
     incident=client.post('/api/incidents',json={'event':{'type':'storm'}}).json()['incident_id']
     before=client.get('/api/incidents/'+incident).json()
     assert before['status']=='awaiting_approval'
@@ -47,7 +47,7 @@ def test_reject_approve_persists_and_notifies(setup):
 def test_route_gate_and_rejection_limit(setup,monkeypatch):
     client,_=setup; monkeypatch.setenv('REQUIRE_CONTROLLER_LOGIN','1')
     assert client.get('/api/schedule').status_code==401
-    token=client.post('/api/login',json={'email':'controller@syncria.ai','password':'syncria123'}).json()['token']; auth={'Authorization':'Bearer '+token}
+    token=client.post('/api/login',json={'email':'controller@syncria.ai','password':'test-secret'}).json()['token']; auth={'Authorization':'Bearer '+token}
     assert client.get('/api/schedule',headers=auth).status_code==200
     incident=client.post('/api/incidents',headers=auth,json={'event':{'type':'storm'}}).json()['incident_id']
     for _ in range(2):
@@ -58,7 +58,7 @@ def test_route_gate_and_rejection_limit(setup,monkeypatch):
 
 def test_self_service_updates_capacity_and_logs(setup):
     client,store=setup
-    token=client.post('/api/login',json={'email':'controller@syncria.ai','password':'syncria123'}).json()['token']; auth={'Authorization':'Bearer '+token}
+    token=client.post('/api/login',json={'email':'controller@syncria.ai','password':'test-secret'}).json()['token']; auth={'Authorization':'Bearer '+token}
     incident=client.post('/api/incidents',json={'event':{'type':'storm'}}).json()['incident_id']
     approved=client.post('/api/incidents/'+incident+'/decision',headers=auth,json={'action':'approve','option_id':'B'}).json()
     note=next(n for n in approved['notifications'] if n['booking_id'] and n['rebooked_to'])
@@ -76,7 +76,7 @@ def test_self_service_updates_capacity_and_logs(setup):
 def test_memory_restart_restores_pending_gate(setup,monkeypatch):
     from app.graph import build_graph
     client,store=setup
-    auth={'Authorization':'Bearer '+client.post('/api/login',json={'email':'controller@syncria.ai','password':'syncria123'}).json()['token']}
+    auth={'Authorization':'Bearer '+client.post('/api/login',json={'email':'controller@syncria.ai','password':'test-secret'}).json()['token']}
     incident=client.post('/api/incidents',json={'event':{'type':'storm'}}).json()['incident_id']
     monkeypatch.setattr(main,'graph',build_graph(main.detect_step,main.impact_step,main.planning_step,main.execute_step,main.notify_step))
     response=client.post('/api/incidents/'+incident+'/decision',headers=auth,json={'action':'approve','option_id':'B'})
@@ -86,7 +86,7 @@ def test_memory_restart_restores_pending_gate(setup,monkeypatch):
 def test_execution_rechecks_seats(setup):
     import json
     client,store=setup
-    auth={'Authorization':'Bearer '+client.post('/api/login',json={'email':'controller@syncria.ai','password':'syncria123'}).json()['token']}
+    auth={'Authorization':'Bearer '+client.post('/api/login',json={'email':'controller@syncria.ai','password':'test-secret'}).json()['token']}
     incident=client.post('/api/incidents',json={'event':{'type':'storm'}}).json()['incident_id']
     state=client.get('/api/incidents/'+incident).json()
     plan=next(o for o in state['options'] if o['option_id']=='B')
@@ -117,7 +117,7 @@ def test_sse_yields_agent_and_approval_events(setup):
 @pytest.mark.parametrize('event,option',[('storm','A'),('signal','C'),('crew_noshow','B')])
 def test_other_events_execute_without_invalid_work_orders(setup,event,option):
     client,store=setup
-    auth={'Authorization':'Bearer '+client.post('/api/login',json={'email':'controller@syncria.ai','password':'syncria123'}).json()['token']}
+    auth={'Authorization':'Bearer '+client.post('/api/login',json={'email':'controller@syncria.ai','password':'test-secret'}).json()['token']}
     incident=client.post('/api/incidents',json={'event':{'type':event}}).json()['incident_id']
     response=client.post('/api/incidents/'+incident+'/decision',headers=auth,json={'action':'approve','option_id':option})
     assert response.status_code==200,response.text
@@ -135,12 +135,93 @@ def test_greeting_generation_is_batched_and_placeholder_safe(monkeypatch):
     result=greeting_templates(['en','en','es'])
     assert len(calls)==2 and result['en']==GREETINGS['en'] and result['es']=='Hello {name}.'
 
-def test_postgres_checkpoint_falls_back_to_memory(monkeypatch):
+def test_postgres_checkpoint_fails_closed(monkeypatch):
     from app.graph import make_checkpointer
-    from langgraph.checkpoint.memory import MemorySaver
     import psycopg
     monkeypatch.setenv('CHECKPOINTER','postgres')
     monkeypatch.setenv('DATABASE_URL','postgresql://test.invalid/db')
     def fail(*args,**kwargs): raise OSError('offline')
     monkeypatch.setattr(psycopg,'connect',fail)
-    assert isinstance(make_checkpointer(),MemorySaver)
+    with pytest.raises(OSError): make_checkpointer()
+
+
+def test_recover_after_commit_and_scope_passenger_access(setup,monkeypatch):
+    client,store=setup
+    monkeypatch.setenv('REQUIRE_CONTROLLER_LOGIN','1')
+    monkeypatch.setenv('PASSENGER_SIGNING_KEY','k'*32)
+    token=client.post('/api/login',json={'email':'controller@syncria.ai','password':'test-secret'}).json()['token']
+    auth={'Authorization':'Bearer '+token}
+    incident=client.post('/api/incidents',headers=auth,json={'event':{'type':'storm'}}).json()['incident_id']
+    path='/api/incidents/'+incident
+    def interrupt_after_commit(*args):
+        raise RuntimeError('simulated crash')
+    with monkeypatch.context() as patch:
+        patch.setattr(main,'record_execution',interrupt_after_commit)
+        assert client.post(path+'/decision',headers=auth,json={'action':'approve','option_id':'B'}).status_code==500
+    assert store.get(incident)['status']=='executing'
+    assert not store.get_notifications(incident)
+    network=store.network_data()
+    monkeypatch.setattr(store,'execute_plan',lambda *_: pytest.fail('repeated execution'))
+    main.recover_pending()
+    main.recover_pending()
+    assert store.get(incident)['status']=='done'
+    assert network==store.network_data()
+    notes=store.get_notifications(incident)
+    assert len(notes)==len({n['passenger_id'] for n in notes})>0
+    scope={key:notes[0][key] for key in ('booking_id','passenger_id')}
+    issued=client.post(path+'/passenger-token',headers=auth,json=scope).json()
+    pax={'Authorization':'Bearer '+issued['token']}
+    client.cookies.clear()
+    assert client.get(path+'/passengers',params=scope).status_code==401
+    assert client.get(path+'/passengers',params=scope,headers=pax).json()['notifications']==notes[:1]
+    other={**scope,'booking_id':'another'}
+    assert client.get(path+'/passengers',params=other,headers=pax).status_code==403
+    assert client.get(path+'/alternatives',params=other,headers=pax).status_code==403
+    assert client.post(path+'/voice',json={**other,'text':'help'},headers=pax).status_code==403
+    assert client.post('/api/rebooking',json={**other,'incident_id':incident,'vehicle_id':'x'},headers=pax).status_code==403
+
+
+def test_timeout_requires_fresh_review(setup):
+    client,store=setup
+    token=client.post('/api/login',json={'email':'controller@syncria.ai','password':'test-secret'}).json()['token']
+    auth={'Authorization':'Bearer '+token}
+    incident=client.post('/api/incidents',headers=auth,json={'event':{'type':'storm'}}).json()['incident_id']
+    state=store.get(incident)
+    state['approval_deadline']='2000-01-01T00:00:00+00:00'
+    store.save(state)
+    main.recover_pending()
+    assert store.get(incident)['status']=='expired'
+    path='/api/incidents/'+incident
+    assert client.post(path+'/decision',headers=auth,json={'action':'approve','option_id':'A'}).status_code==409
+    assert store.execution_result(incident,1) is None
+    fresh=client.post(path+'/review',headers=auth).json()
+    assert fresh['status']=='awaiting_approval' and fresh['plan_version']==2
+    assert all('trade_offs' in o and o['cost_usd']==sum(o['cost_breakdown'].values()) for o in fresh['options'])
+
+
+def test_missing_password_fails_closed(setup,monkeypatch):
+    client,_=setup
+    monkeypatch.delenv('CONTROLLER_PASSWORD')
+    assert client.post('/api/login',json={'email':'controller@syncria.ai','password':'test-secret'}).status_code==503
+
+
+def test_incident_pagination(setup,monkeypatch):
+    client,store=setup
+    monkeypatch.setenv('REQUIRE_CONTROLLER_LOGIN','0')
+    for i in range(3):
+        store.create(dict(id=str(i),status='done',created_at=str(i),event={'type':'storm'}))
+    assert [s['id'] for s in client.get('/api/incidents?offset=1&limit=1').json()]==['1']
+    assert client.get('/api/incidents?limit=201').status_code==422
+
+
+def test_stale_plan_cannot_execute(setup):
+    client,store=setup
+    token=client.post('/api/login',json={'email':'controller@syncria.ai','password':'test-secret'}).json()['token']
+    auth={'Authorization':'Bearer '+token}
+    incident=client.post('/api/incidents',headers=auth,json={'event':{'type':'storm'}}).json()['incident_id']
+    path='/api/incidents/'+incident+'/decision'
+    assert client.post(path,headers=auth,json={'action':'reject','plan_version':1}).status_code==200
+    assert client.post(path,headers=auth,json={'action':'approve','option_id':'A','plan_version':1}).status_code==409
+    assert store.execution_result(incident,2) is None
+    assert client.post(path,headers=auth,json={'action':'approve','option_id':'A','plan_version':2}).status_code==200
+    assert not main.graph.get_state(main.graph_config(incident)).values

@@ -1,6 +1,7 @@
 """Deterministic multilingual messages. One notification per affected passenger."""
 from collections import Counter
 from .intelligence import priority_ranks
+from .recovery import Rules, instant
 
 CAUSES = {
  'en': {'storm':'a storm','signal':'a signal failure','engine':'an engine fault','crew_noshow':'a crew absence'},
@@ -8,19 +9,66 @@ CAUSES = {
  'ta': {'storm':'புயல்','signal':'சிக்னல் கோளாறு','engine':'இயந்திரக் கோளாறு','crew_noshow':'பணியாளர் வராதது'},
  'es': {'storm':'una tormenta','signal':'una avería de señal','engine':'una avería del motor','crew_noshow':'una ausencia de tripulación'} }
 
+def confirmation(language,vehicle,departure):
+    template={
+        'hi':'आपकी सेवा {vehicle} पर पुनः बुकिंग की पुष्टि हुई। प्रस्थान {departure}।',
+        'ta':'{vehicle} சேவையில் மறுபதிவு உறுதி செய்யப்பட்டது. புறப்பாடு {departure}.',
+        'es':'Cambio confirmado al servicio {vehicle}. Salida {departure}.',
+    }.get(language,'Rebooking confirmed on {vehicle} at {departure}.')
+    return template.format(vehicle=vehicle,departure=departure)
+
+
 def make_notifications(state, original_bookings, original_vehicles, current_vehicles, result):
     originals={v['id']:v for v in original_vehicles}; current={v['id']:v for v in current_vehicles}
     changes={c['booking_id']:c for c in result['changes']}; seen=set(); notes=[]
+    from bisect import bisect_right
+    from collections import defaultdict
+    affected=set(state['impact']['affected_vehicles'])
+    routes=defaultdict(list)
+    rail_routes=defaultdict(list)
+    for v in current_vehicles:
+        if v['id'] in affected or v['status']!='scheduled' or v['available_seats']<=0: continue
+        route=(v['origin'],v['destination'])
+        routes[route].append(v)
+        if v['mode']=='train': rail_routes[route].append(v)
+    for services in (*routes.values(),*rail_routes.values()):
+        services.sort(key=lambda v:(instant(v['departure']),v['id']))
+    rules=Rules.model_validate(state['event'].get('constraints',{}))
+    margins=state['impact'].get('duty_margin_seconds',{})
+    def later(services,departure,count,source,connection):
+        start=bisect_right(services,instant(departure),key=lambda v:instant(v['departure']))
+        valid=[]
+        for index in range(start,len(services)):
+            v=services[index]
+            wait=instant(v['departure'])-instant(departure)
+            if wait<=0 or wait>rules.max_wait_hours*3600:
+                continue
+            if v['mode']!=source['mode'] and (not rules.allow_cross_mode or wait<rules.mode_change_min*60):
+                continue
+            if margins.get(v['id'],0)<0 or (rules.strict_crew and v['id'] not in margins):
+                continue
+            if rules.protect_connections and connection:
+                onward=current.get(connection)
+                if not onward or onward['status']=='canceled' or onward['origin']!=v['destination'] or not v.get('arrival'):
+                    continue
+                buffer=max(rules.min_connection_min,rules.mode_change_min if v['mode']!=onward['mode'] else 0)
+                if instant(v['arrival'])+buffer*60>instant(onward['departure']):
+                    continue
+            valid.append(v)
+            if len(valid)==count: break
+        return valid
     ranks=priority_ranks(original_bookings,original_vehicles)
     # Prioritize canceled/unassigned journeys if a traveler has multiple bookings.
     ordered=sorted(original_bookings,key=lambda b:(b['booking_id'] not in changes, bool(changes.get(b['booking_id'],{}).get('to_vehicle')), b['booking_id']))
     for b in ordered:
-        if b['vehicle_id'] not in state['impact']['affected_vehicles'] or b['id'] in seen: continue
+        if b['vehicle_id'] not in affected or b['id'] in seen: continue
         seen.add(b['id']); old=originals[b['vehicle_id']]; change=changes.get(b['booking_id']); target=current.get(change.get('to_vehicle')) if change else None
-        candidates=sorted((v for v in current_vehicles if v['id'] not in state['impact']['affected_vehicles'] and v['status']=='scheduled' and v['available_seats']>0 and v['origin']==old['origin'] and v['destination']==old['destination'] and v['departure']>(target or old)['departure']),key=lambda v:(v['departure'],v['id']))
-        # Ensure a rail choice is visible when one exists.
-        chosen=candidates[:3]; rail=next((v for v in candidates if v['mode']=='train'),None)
-        if rail and rail not in chosen: chosen=chosen[:2]+[rail]
+        route=(old['origin'],old['destination'])
+        source=target or current.get(old['id'],old)
+        departure=source['departure']
+        chosen=later(routes[route],departure,3,source,b.get('connecting_vehicle_id'))
+        rail=later(rail_routes[route],departure,1,source,b.get('connecting_vehicle_id'))
+        if rail and rail[0] not in chosen: chosen=chosen[:2]+rail
         alternatives=[v['id'] for v in chosen]; alt=', '.join(f"{v['id']} ({v['mode']}, {v['departure']})" for v in chosen) or '—'
         lang=b.get('language','en'); lang=lang if lang in CAUSES else 'en'; cause=CAUSES[lang][state['event']['type']]; eta=state['event']['expected_end']
         if lang=='hi':

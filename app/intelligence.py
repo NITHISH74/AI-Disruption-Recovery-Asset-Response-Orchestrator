@@ -21,8 +21,9 @@ def priority_order(bookings, vehicles):
     return sorted(bookings,key=lambda b:(-priority_score(b,lookup),b['booking_id']))
 
 def priority_ranks(bookings,vehicles):
-    ordered=priority_order(bookings,vehicles); total=len(ordered)
-    return {b['booking_id']:{'rank':i+1,'total':total,'score':priority_score(b,{v['id']:v for v in vehicles})} for i,b in enumerate(ordered)}
+    lookup={v['id']:v for v in vehicles}
+    ordered=priority_order(bookings,lookup); total=len(ordered)
+    return {b['booking_id']:{'rank':i+1,'total':total,'score':priority_score(b,lookup)} for i,b in enumerate(ordered)}
 
 def apply_learning(options, outcomes):
     logs=[]
@@ -30,10 +31,14 @@ def apply_learning(options, outcomes):
         rows=[r for r in outcomes if r['chosen_option']==o['option_id']]
         if len(rows)<3: continue
         successes=sum(bool(r['success']) for r in rows)
-        bonus=round(8*successes/len(rows))
-        o['confidence']=min(98,o['confidence']+bonus)
-        o['learning']={'samples':len(rows),'successes':successes,'bonus':bonus,'definition':'all passengers needing a replacement seat were rebooked'}
-        logs.append(f"Plan {o['option_id']}: {successes}/{len(rows)} past executions seated all displaced travelers (+{bonus} confidence)")
+        # Empirical seating success, shrunk toward neutral for small samples.
+        rate=(successes+1)/(len(rows)+2)
+        bonus=round(8*(2*successes/len(rows)-1))
+        adjustment=round(8*(2*rate-1))
+        before=o['confidence']
+        o['confidence']=max(40,min(98,before+adjustment))
+        o['learning']={'samples':len(rows),'successes':successes,'bonus':bonus,'applied':o['confidence']-before,'smoothed_rate':round(rate,3),'definition':'all passengers needing a replacement seat were rebooked'}
+        logs.append(f"Plan {o['option_id']}: {successes}/{len(rows)} past executions seated all displaced travelers ({o['confidence']-before:+} confidence)")
     return logs
 
 def cluster_passengers(bookings, vehicles, affected_ids=None):
@@ -48,15 +53,28 @@ def cluster_passengers(bookings, vehicles, affected_ids=None):
     def vector(b):
         v=lookup[b['vehicle_id']]; hour=datetime.fromisoformat(v['departure'].replace('Z','+00:00')).hour
         return [4.0 if route==(v['origin'],v['destination']) else 0.0 for route in routes]+[hour/24,priority_score(b,lookup)/100]
-    vectors=[vector(b) for b in people]; k=min(len(people),max(3,min(8,round(math.sqrt(len(people))))))
+    # Identical passenger features share one vector and one distance calculation.
+    unique={}
+    vectors=[]
+    for b in people:
+        features=tuple(vector(b))
+        vectors.append(unique.setdefault(features,features))
+    k=min(len(people),max(3,min(8,round(math.sqrt(len(people))))))
     # Deterministic farthest-point initialization avoids random run-to-run drift.
-    centroids=[vectors[0]]
+    centroids=[list(vectors[0])]
     def dist(a,b): return sum((x-y)**2 for x,y in zip(a,b))
     while len(centroids)<k:
-        centroids.append(max(vectors,key=lambda v:min(dist(v,c) for c in centroids)))
+        centroids.append(list(max(unique,key=lambda v:min(dist(v,c) for c in centroids))))
     for _ in range(30):
         groups=[[] for _ in range(k)]
-        for b,v in zip(people,vectors): groups[min(range(k),key=lambda i:(dist(v,centroids[i]),len(groups[i]),i))].append((b,v))
+        nearest={}
+        for v in unique:
+            distances=[dist(v,c) for c in centroids]
+            best=min(distances)
+            nearest[v]=[i for i,d in enumerate(distances) if d==best]
+        for b,v in zip(people,vectors):
+            index=min(nearest[v],key=lambda i:(len(groups[i]),i))
+            groups[index].append((b,v))
         new=[([sum(v[d] for _,v in g)/len(g) for d in range(len(vectors[0]))] if g else centroids[i]) for i,g in enumerate(groups)]
         if new==centroids: break
         centroids=new

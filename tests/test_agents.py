@@ -16,7 +16,7 @@ def environment(tmp_path,monkeypatch):
     monkeypatch.setenv('GEMINI_API_KEY','test-only'); monkeypatch.setenv('LLM_FALLBACK','')
     for key in ('GROQ_API_KEY','OPENAI_API_KEY','ANTHROPIC_API_KEY','LLM_MODEL','LLM_MAX_CALLS','LLM_MAX_TOKENS','ENABLE_LEGACY_FLOW'):
         monkeypatch.delenv(key,raising=False)
-    monkeypatch.setattr(llm,'_failures',0)
+    monkeypatch.setattr(llm,'_circuits',{})
     store=SQLiteStore(); v,b,c=store.network_data()
     for name,value in [('store',store),('vehicles',v),('passengers',b),('crew',c)]: monkeypatch.setattr(main,name,value)
     return store
@@ -72,7 +72,7 @@ def test_agents_share_validated_evidence_human_gate_and_fallback(environment,mon
         return (json.dumps(result),20,10)
     monkeypatch.setattr(llm,'_provider_request',provider)
     client=TestClient(main.app)
-    auth={'Authorization':'Bearer '+client.post('/api/login',json={'email':'controller@syncria.ai','password':'syncria123'}).json()['token']}
+    auth={'Authorization':'Bearer '+client.post('/api/login',json={'email':'controller@syncria.ai','password':'test-secret'}).json()['token']}
     id=client.post('/api/incidents',headers=auth,json={'event':{'type':'storm'}}).json()['incident_id']
     state=client.get('/api/incidents/'+id,headers=auth).json()
     assert state['status']=='awaiting_approval' and not state['executed']
@@ -86,7 +86,7 @@ def test_agents_share_validated_evidence_human_gate_and_fallback(environment,mon
     assert answer.status_code==200 and answer.json()['status']=='done'
     # Failure of both providers does not stop the next complete flow.
     monkeypatch.setattr(llm,'_provider_request',lambda *args: (_ for _ in ()).throw(RuntimeError('offline')))
-    llm._failures=0
+    llm._circuits.clear()
     id2=client.post('/api/incidents',headers=auth,json={'event':{'type':'signal'}}).json()['incident_id']
     pending=client.get('/api/incidents/'+id2,headers=auth).json()
     assert pending['status']=='awaiting_approval' and pending['agent_recommendation']['source']=='deterministic_fallback'

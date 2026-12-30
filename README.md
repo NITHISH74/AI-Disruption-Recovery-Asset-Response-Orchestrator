@@ -2,6 +2,8 @@
 
 Syncria is a transport-disruption control-room **demo** using synthetic data. It includes a Python/FastAPI backend and a browser frontend served by the same local process. It is not a production transport system; do not use real passenger data.
 
+See the [production release runbook](deploy/README.md) for startup checks, staged verification, deployment gates and rollback.
+
 ## Agent architecture and technical approach
 
 ### Architecture at a glance
@@ -39,11 +41,12 @@ The frontend talks to the FastAPI API. The API and incident graph read and write
 |---|---|---|
 | **Detector** (`detector`) | Records a simulated disruption and its expected recovery; can record a simulated or forecast weather WATCH. A WATCH is advisory only. | Event ingestion in `app/main.py`; optional Open-Meteo polling in `app/weather.py`. |
 | **Impact analyst** (`impact`) | Identifies affected services and bookings, missed connections, passenger tiers and crew-duty risks. | Deterministic `compute_cascade()` in `app/engine.py`. |
-| **Recovery planner** (`planner`) | Produces three recovery options, estimates costs and confidence, groups affected bookings, and applies an optional historical confidence bonus. | `generate_options()` in `app/engine.py`; clustering and learning in `app/intelligence.py`. |
+| **Recovery planner** (`planner`) | Compares three recovery plans with seat assignments, itemized costs, rule checks and historical adjustments. | `app/recovery.py` and `app/intelligence.py` |
 | **Conductor** (`conductor`) | Coordinates incident state, pauses for controller approval, routes rejection back to planning, and handles early-repair re-planning. | LangGraph in `app/graph.py` and orchestration endpoints in `app/main.py`. |
-| **Executor** (`executor`) | Applies the approved option, rechecks seats, cancels or delays services, rebooks eligible bookings in priority order, handles eligible groups, and creates a work order where applicable. | SQLite transaction in `app/store.py` or service-role-only PostgreSQL RPC in `phase61.sql`. |
-| **Communicator** (`communicator`) | Creates in-app multilingual passenger notifications and handles the passenger assistant's rule-based answers and optional general-text fallback. | `app/notifications.py`, `app/passenger_assistant.py`, and endpoints in `app/main.py`. |
-| **Work-order activity** (`triage`) | Records work-order status changes when a controller starts or completes a repair. | Work-order API and storage adapter; **not** a separate LangGraph node. |
+| **Executor** (`executor`) | Verifies the approval version, rechecks inventory and dispatches maintenance when applicable. | `ExecutionAgent` in `app/operations.py`, atomic storage in `app/store.py` and the PostgreSQL function from `phase61.sql`. |
+| **Communicator** (`communicator`) | Creates in-app multilingual notifications and checks current passenger offers. | `NotificationAgent` in `app/operations.py` and templates in `app/notifications.py`. |
+| **Triage** (`triage`) | Proposes an inspection team and repair window before approval. | Rule profiles in `app/operations.py` and the work-order API. |
+| **Memory** (`memory`) | Recalls local outcomes and optionally exchanges seating summaries through Graphify. | `app/incident_memory.py` |
 
 Agent activity is stored in `agent_log` and shown in the activity panel. The graph itself has six nodes: `detect`, `impact`, `plan`, `approve`, `execute`, and `notify`. Approval and work-order activity are application steps, not autonomous agents.
 
@@ -51,23 +54,23 @@ Agent activity is stored in `agent_log` and shown in the activity panel. The gra
 
 1. **Detect:** A controller uses the Chaos Console to inject a synthetic storm, signal failure, engine fault, or crew absence. The API records an event and creates an incident; no recovery action has yet been executed.
 2. **Analyze:** The impact step reads the current synthetic network and calculates the affected services, bookings, connections and crew risks. The result is stored in the incident state.
-3. **Plan:** The planner calculates three deterministic options: **A** delay services, **B** cancel and rebook a subset, and **C** use alternate routing/staging. Cards show estimated cost, passenger impact, rule/crew checks, confidence, and actions. An LLM may recommend a validated crew-safe, rules-compliant option; otherwise the planner recommends the highest-confidence safe option (or highest-confidence option when none is safe). The two-rejection rule still requires the highest-confidence option.
-4. **Human approval:** LangGraph pauses using `interrupt()`. The controller explicitly approves or rejects the proposal. A rejection returns to planning; after two rejections the controller must approve the highest-confidence option, but execution is never automatic.
+3. **Plan.** The planner ranks eligible strategies using the selected objective. The agent may separately identify a validated, crew-safe preference. The controller sees operating assumptions, risks, estimated costs and booking groups.
+4. **Human approval.** LangGraph pauses at `interrupt()`. After two rejections only the highest-confidence eligible crew-safe option can be approved. A controller must confirm execution.
 5. **Execute:** The selected plan is executed in a single SQLite transaction or PostgreSQL RPC transaction. The executor checks current seat availability again, applies service and booking changes, records the execution result and outcome, and creates a work order where relevant. Execution is idempotent for an incident and plan version.
 6. **Communicate:** The communicator creates in-app notifications using deterministic language templates and stores them after execution. Travelers in the demo can view messages and choose an available alternative. This is a synthetic demo, not actual email/SMS delivery.
 7. **Re-plan when needed:** If repair finishes early, the recovery time and event are updated. The same incident thread re-enters impact analysis, creates a new plan version, supersedes older options and pauses for a new approval. Already executed actions are not rolled back.
 
-The incident ID is the LangGraph `thread_id`. `MemorySaver` is the default checkpoint store; optional `PostgresSaver` uses `DATABASE_URL`. Pending approvals can be reconstructed from persisted incident state after an in-memory restart, but automatic recovery from a crash during execution or notification is not implemented.
+The incident ID is the LangGraph thread ID. SQLite stores checkpoints beside the local database. Supabase deployments require Postgres checkpoints and a working DATABASE_URL.
 
 ### Technical approach and design choices
 
-- **Deterministic operational core:** Impact analysis, option generation, cost estimates, confidence scoring, passenger priority, K-Means grouping, and execution use Python/SQL rules—not an LLM. Given the same input data, the planning calculations are reproducible. Execution rechecks live inventory, so its result can differ from a proposed plan if seats changed.
+- **Deterministic operational core.** Python calculates impact, cost, confidence and booking allocations. The storage layer checks inventory during execution.
 - **Priority and coordinated groups:** Rebooking scores start at medic 100, gold 80, silver 60 and regular 40, with bonuses for a tight connection and family/elderly flags. Bookings are processed in global score order. Pure-Python K-Means groups affected bookings by route, departure time and priority-related features. A group moves together when its suggested vehicle can fit all eligible members without jumping the priority queue; otherwise the executor logs a split and handles displaced bookings individually. Bookings on services that were not canceled are not moved.
-- **Learning from outcomes:** Executions record the option, estimated cost, number moved, elapsed time and whether all passengers needing replacement seats obtained one. After at least three comparable outcomes for an event type and option, the planner adds a bounded confidence bonus. This is a simple historical rule, not model training or a guarantee of future success.
+- **Learning from outcomes.** The historical adjustment uses observed seating outcomes for the same incident type and option letter. The score remains a heuristic.
 - **LLM-assisted roles:** Detector, impact and planner use strict JSON/Pydantic outputs, verified against deterministic evidence before caching or use. Planner may recommend a safe candidate; the controller remains responsible for approval. Invalid responses or unavailable providers fall back to rules. The model cannot alter operational data or execute tools. To avoid unvalidated free text, the handover, passenger answers and notifications use templates in the active workflow. The model is not guaranteed to return usable structured output.
 - **Real-time visibility:** The backend persists state and agent logs and exposes an SSE stream. The browser consumes state updates and logs to update the dashboard and activity panel; the stream reads the stored state in a loop rather than using a separate message broker.
 - **Weather as context:** Optional Open-Meteo forecasts for BLR/BOM/DEL can raise a 12-hour WATCH banner. Forecast failures are ignored, and a WATCH does not create a disruption or change the deterministic recovery plan. Current-weather context for a simulated storm is also optional.
-- **Persistence and security:** `DB_BACKEND=sqlite` uses a local file; `DB_BACKEND=supabase` uses the server-side Supabase client over HTTPS and PostgreSQL RPCs for execution. Supabase Auth verifies controller sessions. This is a demo: the passenger endpoints do not verify passenger ownership, demo credentials are known, and the application must not be used with real passenger data.
+- **Persistence and access** Local SQLite uses configured controller credentials. Supabase uses verified controller sessions and PostgreSQL RPCs. Passenger access requires a booking-scoped bearer token or a controller session.
 
 ### Technology and code map
 
@@ -80,7 +83,7 @@ The incident ID is the LangGraph `thread_id`. `MemorySaver` is the default check
 | Storage and execution | SQLite or Supabase/PostgreSQL; atomic SQL functions | `app/store.py`, `schema.sql`, `phase3.sql`, `phase4.sql`, `phase6.sql`, `phase61.sql` |
 | Testing and demo readiness | pytest, pre-demo checks, runbook | `tests/`, `scripts/pre_demo_check.py`, `DEMO.md` |
 
-The optional crew/gate auto-allocation, Bayesian negotiator and camera-based crowd detection are **not implemented**; the dashboard uses synthetic network and booking data.
+Camera-based queue estimates use the optional local Phase 4 assets. Crew and gate auto-allocation and Bayesian negotiation remain outside this roadmap.
 
 ## Local setup: start here
 
@@ -106,7 +109,7 @@ The quickest way to try the app is **SQLite mode**: no Supabase account, API key
 | Gemini/Groq API keys | **Optional**, for live generated text | Leave blank for deterministic template text. Live providers may have quotas or charges depending on your account. |
 | `cloudflared` | **Optional**, only for an external tunnel | Not needed for localhost. See the [tunnel section](#phase-5-laptop-demo-and-optional-vercel-frontend). |
 
-**Important:** The `.env.example` file defaults to Supabase. For the no-account SQLite demo, you **must change** `DB_BACKEND` to `sqlite` as shown below. Keep `.env` private; it is ignored by Git and must not be committed.
+The example defaults to SQLite. Set a private controller email and a unique password in .env before signing in. Keep .env out of source control.
 
 ### Linux local setup
 
@@ -150,7 +153,9 @@ If your distribution's `python3` is older than 3.11, install a supported Python 
 
    ```dotenv
    DB_BACKEND=sqlite
-   CHECKPOINTER=memory
+   CHECKPOINTER=sqlite
+   CONTROLLER_EMAIL=
+   CONTROLLER_PASSWORD=
    ENABLE_WEATHER=0
    ENABLE_FORECAST=0
    REQUIRE_CONTROLLER_LOGIN=1
@@ -165,7 +170,7 @@ If your distribution's `python3` is older than 3.11, install a supported Python 
    .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
    ```
 
-5. Open **http://localhost:8000**. Sign in with the demo credentials **`controller@syncria.ai` / `syncria123`**. Keep the terminal running while using the app. Click **Storm** to create a simulated incident.
+5. Open **http://localhost:8000**. Sign in with your configured credentials. Keep the terminal running while using the app. Click **Storm** to create a simulated incident.
 
 ### Windows local setup (PowerShell)
 
@@ -206,7 +211,9 @@ If your distribution's `python3` is older than 3.11, install a supported Python 
 
    ```dotenv
    DB_BACKEND=sqlite
-   CHECKPOINTER=memory
+   CHECKPOINTER=sqlite
+   CONTROLLER_EMAIL=
+   CONTROLLER_PASSWORD=
    ENABLE_WEATHER=0
    ENABLE_FORECAST=0
    REQUIRE_CONTROLLER_LOGIN=1
@@ -219,7 +226,7 @@ If your distribution's `python3` is older than 3.11, install a supported Python 
    .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
    ```
 
-6. Open **http://localhost:8000**. Sign in with **`controller@syncria.ai` / `syncria123`**. Keep PowerShell open while using the app. Click **Storm** to create a simulated incident.
+6. Open **http://localhost:8000**. Sign in with your configured credentials. Keep PowerShell open while using the app. Click **Storm** to create a simulated incident.
 
 ### Verify, stop, and restart
 
@@ -227,7 +234,7 @@ If your distribution's `python3` is older than 3.11, install a supported Python 
 - Stop the server with **Ctrl+C** in its terminal. To restart, return to the repository folder and repeat the platform's Uvicorn command above. Reinstalling packages is not normally necessary.
 - SQLite data persists in `syncria.db` in the repository root by default. To reset **only the synthetic demo data**, stop the server first and delete that database file; the next start creates a fresh one. Do not delete your repository or a database containing data you need. An optional `SYNCRIA_DB` setting changes the database path.
 - If port 8000 is already in use, replace `--port 8000` with e.g. `--port 8001` and open `http://localhost:8001` instead. If package installation fails, confirm Python is 3.11+ and that you are in the repository root with internet access. If login fails, confirm `.env` says `DB_BACKEND=sqlite` and restart the server.
-- The demo credentials are intentionally public and are **not production security**. Do not expose the server publicly or use real passenger data.
+- Use isolated synthetic data. Rotate any previously published demo password in Supabase Auth and revoke old sessions before deployment.
 
 ### Optional: use Supabase instead of SQLite
 
@@ -241,14 +248,16 @@ Use this only if you already have access to a Supabase project and want its shar
    SUPABASE_URL=https://YOUR-PROJECT.supabase.co
    SUPABASE_ANON_KEY=YOUR_ANON_KEY
    SUPABASE_SERVICE_ROLE_KEY=YOUR_SERVICE_ROLE_KEY
-   CONTROLLER_EMAIL=controller@syncria.ai
+   CONTROLLER_EMAIL=
+   PASSENGER_SIGNING_KEY=
    REQUIRE_CONTROLLER_LOGIN=1
-   CHECKPOINTER=memory
-   SECURE_COOKIES=0
+   CHECKPOINTER=postgres
+   DATABASE_URL=
+   SECURE_COOKIES=1
    ```
 
-   Obtain the URL and keys from your project's Supabase settings. The service-role key is server-side only: never put it in frontend code, share it in chat, or commit `.env`. Leave `DATABASE_URL` empty when using the default MemorySaver. PostgresSaver is optional: set `CHECKPOINTER=postgres` and a valid `DATABASE_URL` only if you have an accessible Postgres connection; otherwise the app falls back to MemorySaver. Pending approval can be reconstructed after a MemorySaver restart; in-flight execution recovery is not automatic.
-3. Create the confirmed demo controller once, using a trusted machine with the service-role key configured:
+   Set the controller email to an existing verified account or provision it below. Use a private Postgres URL. Startup fails if the checkpoint store is unavailable. The database user needs permission to create the private syncria_checkpoints schema. Keep it outside the exposed API schemas and define a retention policy. Set secure cookies for HTTPS. Set `DEMO_SCHEDULE_DATE` to the UTC date of an existing synthetic timetable to replay the 06:00 cohort without changing the stored services. Leave it empty for today. Schedule rewriting on startup is disabled unless explicitly enabled via `REFRESH_DEMO_SCHEDULE=1`.
+3. On a trusted machine, configure the service-role key and set CONTROLLER_PASSWORD to a unique secret before creating the controller account.
 
    ```bash
    # Linux
@@ -260,36 +269,36 @@ Use this only if you already have access to a Supabase project and want its shar
    .\.venv\Scripts\python.exe scripts/create_demo_controller.py
    ```
 
-   The script creates `controller@syncria.ai` / `syncria123` if missing. It does **not** reset an existing account's password. If that account already exists with a different password, use or reset that password in Supabase Auth.
+   For provisioning only, set CONTROLLER_PASSWORD to a unique secret before running the script. Remove it from the shared server environment afterward. The script leaves existing accounts unchanged.
 4. Start the app with your platform's Uvicorn command above, then open `http://localhost:8000/health` and sign in. The server uses Supabase for persistent data. Startup rolls seeded schedule dates forward; it does not undo previous executions or restore a fresh dataset. Use an isolated synthetic demo project.
 
 ### Laptop live-verification checklist
 
-- [ ] In the server log, confirm whether **PostgresSaver** connected or the explicit MemorySaver fallback was used; with Postgres selected, pause for approval, restart the backend, log in again, and approve the same incident via the API using its incident ID. With MemorySaver, repeat to verify reconstruction from persisted state. In-flight execution/notification recovery is not covered by this test.
+- [ ] Pause for approval, restart the backend, log in again, and resume the same incident before its deadline.
   For the restart test, save the incident ID shown in the dashboard. After restarting and signing in, an example API resume (replace the ID and option) is:
 
   ```sh
-  TOKEN=$(curl -s -X POST http://localhost:8000/api/login -H 'Content-Type: application/json' -d '{"email":"controller@syncria.ai","password":"syncria123"}' | python -c 'import sys,json; print(json.load(sys.stdin)["token"])')
+  # Set TOKEN to the access token returned by POST /api/login.
   curl -X POST http://localhost:8000/api/incidents/INC-REPLACE/decision \
     -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
     -d '{"action":"approve","option_id":"B"}'
   ```
 
-- [ ] Verify `/api/health`, log in with the demo account, reject a bad password, refresh the browser and confirm the session survives. Sign out and confirm dashboard APIs are blocked.
+- [ ] Verify `/api/health`, log in with your configured account, reject a bad password, refresh the browser and confirm the session survives. Sign out and confirm dashboard APIs are blocked.
 - [ ] Open browser DevTools; press **Storm** and confirm the red banner, impact, activity and three cards appear within three seconds. Press **Signal failure** and check rail services. This latency has not been measured against live Supabase from this environment.
 - [ ] Approve B, then query `incidents`, `decisions`, `vehicles`, `bookings`, `execution_results`, `notifications`, `work_orders` and `agent_log` in Supabase. Confirm canceled services, rebooked bookings, decremented available seats, and one initial notification per affected passenger. Select a passenger, change their service, and verify the new booking, seat counts, and confirmation notification. The seeded network has around 190 storm bookings, not the illustrative 480.
-- [ ] Temporarily clear both LLM keys and verify the complete flow still uses templates. With a valid Gemini key, verify a live `get_llm` call; then set `GEMINI_API_KEY` empty and verify Groq independently. Example:
+- [ ] Temporarily clear all three LLM keys and verify the complete flow still uses templates. With a valid Gemini key, verify a live `get_llm` call; then clear both Gemini and OpenRouter keys and verify Groq independently. Example:
 
    ```sh
    python -c "from dotenv import load_dotenv; load_dotenv(); from app.llm import get_llm; print(get_llm('Reply briefly','Say hello','TEMPLATE FALLBACK'))"
-   GEMINI_API_KEY='' python -c "from dotenv import load_dotenv; load_dotenv(); from app.llm import get_llm; print(get_llm('Reply briefly','Say hello','TEMPLATE FALLBACK'))"
+   GEMINI_API_KEY='' OPENROUTER_API_KEY='' python -c "from dotenv import load_dotenv; load_dotenv(); from app.llm import get_llm; print(get_llm('Reply briefly','Say hello','TEMPLATE FALLBACK'))"
    ```
 
 - [ ] Check DevTools for console errors and SSE events, and rehearse on disposable data. The sandbox's direct HTTPS handshake fails, so real Supabase Auth/PostgREST, external LLMs, and end-to-end browser latency remain laptop checks.
 
 ## Offline demo and tests
 
-Set `DB_BACKEND=sqlite`, `CHECKPOINTER=memory`, `ENABLE_WEATHER=0` in `.env`, then run the same `uvicorn` command. The local demo login accepts the displayed credentials. SQLite persists vehicles, bookings, seat inventory, incidents, decision audit, work orders, and notifications in `syncria.db` (override with `SYNCRIA_DB`). Delete/reset the **demo database file**, never the repository, only when you intentionally want fresh synthetic data.
+Set `DB_BACKEND=sqlite`, `CHECKPOINTER=sqlite`, `ENABLE_WEATHER=0` in `.env`, then run the same `uvicorn` command. The local demo login uses your configured credentials. SQLite persists vehicles, bookings, seat inventory, incidents, decision audit, work orders, and notifications in `syncria.db` (override with `SYNCRIA_DB`). Delete/reset the **demo database file**, never the repository, only when you intentionally want fresh synthetic data.
 
 Install the test dependencies and run the suite from the repository root:
 
@@ -305,16 +314,16 @@ Install the test dependencies and run the suite from the repository root:
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-Offline tests cover the prior flow, the interrupt/reject/approve path, SQLite transactional mutations, rechecking vanished seats, five-part multilingual notifications, self-service rebooking, login and protected routes, SSE event generation, MemorySaver restart reconstruction, and a mocked Supabase adapter. A DOM smoke test exercised the login, plans, and passenger picker without reported jsdom errors; a real browser console still needs checking.
+Offline tests cover the prior flow, the interrupt/reject/approve path, SQLite transactional mutations, rechecking vanished seats, five-part multilingual notifications, self-service rebooking, login and protected routes, SSE event generation, checkpoint reconstruction, and a mocked Supabase adapter. A DOM smoke test exercised the login, plans, and passenger picker without reported jsdom errors; a real browser console still needs checking.
 
 ## Semantics and limitations
 
 - The chaos feed replays a 06:00 UTC synthetic schedule so the demo is deterministic, regardless of actual wall time. Costs, duty checks, and alternate routing are simplified estimates. No real GDS, flight, rail, or weather-dependent booking integration exists.
 - LangGraph uses `interrupt()` and `thread_id=incident_id`. Two rejections are allowed; after that the highest-confidence plan is required, **but a human must still explicitly approve it**. The decision is audited before the graph resumes. Approval is never automatic.
-- The default in-memory LangGraph checkpointer is process-local and retains checkpoint history in memory for the life of the process; it is not a bounded-memory production store. The application lock is also process-local, so multi-worker or overlapping-incident coordination is not guaranteed. Optional PostgresSaver persists checkpoints, but its live connection and restart behavior should be verified in the target environment.
-- Execution updates services, seats, bookings and a work order in one SQLite transaction or one Postgres RPC transaction. If no matching seat remains, the affected booking is canceled and its notification says no seat has been assigned. The RPC is idempotent per incident and plan version. Notifications are persisted separately after execution; recovery from a crash between execution and notification needs further work.
+- Approvals expire after APPROVAL_TIMEOUT_SECONDS (default 1800). The dashboard requests fresh options through POST /api/incidents/{id}/review. Expiry never executes a plan. Supabase uses per-incident PostgreSQL advisory locks. Shared decisions require the displayed `plan_version`. Completed and expired workflows retire their replay checkpoints while retaining incident and decision history. Local SQLite is intended for one worker.
+- Execution updates services, seats, bookings and a work order in one SQLite transaction or one Postgres RPC transaction. If no matching seat remains, the affected booking is canceled and its notification says no seat has been assigned. The RPC is idempotent per incident and plan version. A maintenance thread checks for unfinished notifications on startup and every 30 seconds. It reads the committed execution result and retries missing messages without reallocating inventory. Keep the API process running.
 - Initial messages use four deterministic language templates and contain what, why, action, self-service choices and recovery time. The active workflow uses deterministic message templates; LLM-personalized notifications are not implemented. A confirmed rebooking appends a notification. No actual email/SMS is sent.
-- Controller dashboard APIs require a session by default. The demo passenger feed/rebooking API is **not passenger-authenticated**; IDs/booking IDs are not proof of identity. Add passenger authentication and authorization before using any real data. The SQLite demo account, local session tokens and synthetic records are not production security.
+- For passenger access, generate PASSENGER_SIGNING_KEY with `python -c "import secrets; print(secrets.token_urlsafe(32))"` and keep it private. After verifying traveler identity, an authenticated controller posts passenger_id and booking_id as JSON to `/api/incidents/{id}/passenger-token`. Deliver the returned 15-minute bearer token through a trusted channel. Include both IDs as query parameters for passengers and alternatives, or in the JSON body for voice and rebooking. Identity verification and delivery are external responsibilities. SQLite sessions are local to one process. Alternatively a trusted administrator can link a verified Supabase Auth account to a passenger via `app_metadata.syncria_passenger_id`. A current bearer session then grants passenger access only for matching booking rows. User-editable metadata grants no permissions. Shared session checks require read access to `auth.sessions` via the private database connection.
 - Early repair starts dynamic re-planning and requires a fresh approval; previously executed actions are not reversed. The older simulated execution path exists solely for the original tests behind `ENABLE_LEGACY_FLOW=1`; do not enable it for the demo.
 
 ## LLM caching, accounting, and production configuration
@@ -325,11 +334,13 @@ The backend creates `llm_cache` and `llm_usage` automatically in SQLite. On Supa
 
 Default limits are 12 live **attempts** (including retries) and 25,000 tokens per incident; `LLM_MAX_CALLS` and `LLM_MAX_TOKENS` can lower but not raise them. Before a request, the guard reserves UTF-8 input bytes plus framing and maximum output, a conservative estimate rather than a provider-enforced token limit. Actual provider accounting may include overhead not reflected by the estimate, so these are application safeguards, not an absolute provider spending guarantee. A budget refusal writes one `agent_log` warning. A fresh cache hit is allowed before the guard, even after the budget is used up. SQLite uses an immediate transaction; Supabase uses a Postgres advisory transaction lock. Cache single-flight is process-local: simultaneous cache misses on different workers can still duplicate requests, although their budget reservations remain coordinated.
 
-Configure `LLM_MODEL`, `LLM_FALLBACK`, and optionally `LLM_MODEL_PRIORITY` in `.env`. Supported names and reference USD/1K rates are in `app/llm_prices.py`. Examples: `gpt-4o-mini` with `OPENAI_API_KEY`, or `claude-3-5-haiku-20241022` with `ANTHROPIC_API_KEY`; the active structured agents only use the free-tier-priced aliases; other models are skipped for these agents. The default `gemini-2.0-flash` and `llama-3.3-70b-versatile` aliases assume **free-tier billing** and are tracked at zero. If those providers will bill the account, explicitly select `gemini-2.0-flash-paid` or `llama-3.3-70b-versatile-paid` instead. These aliases send the underlying provider model name but use nonzero reference rates. Prices, free-tier eligibility, cache discounts, taxes, regions and model availability change; verify the current provider prices and update the table before using a paid key. The table is an estimate, not an invoice. Unknown models are skipped rather than billed without a known price.
+The default route tries Gemini 3.8 Flash, Gemini 2.5 Flash, [OpenRouter Free](https://openrouter.ai/docs/guides/routing/routers/free-router), then Groq GPT-OSS 120B and 20B. Set `LLM_MODEL` for the first model and `LLM_FALLBACK` for the comma-separated remaining models. Configure `GEMINI_API_KEY`, `OPENROUTER_API_KEY` and `GROQ_API_KEY` locally. Missing keys are skipped. A timeout, invalid structured proposal or provider error advances to the next model within the incident budget. Three request errors for a model pause that model for 30 seconds. A validated cached answer can satisfy the request before any live attempt.
+
+OpenRouter accepts only `openrouter/free`, with zero prompt, completion and request price ceilings. Its underlying free model can vary. The Gemini and Groq aliases assume free-tier access for accounting. They cannot enforce billing settings on those accounts. Check eligibility with each provider before use. Use only approved synthetic inputs for external providers.
 
 Cached responses are stored as plaintext in the server-side database with RLS enabled. Avoid putting sensitive personal data into model prompts; a hash key is not anonymization. Automatic background text enrichment is only launched when a provider key is configured; the wrapper itself checks cache before keys, so direct callers can retrieve a cached response offline. Live-provider and Supabase-client metering still require laptop verification in the restricted sandbox.
 
-## Phase 4: earlier repair and work orders
+## Earlier repair and work orders (original prototype)
 
 The repair button updates the recovery ETA, records an event, and restarts the incident graph at impact with a new version of the plan. Previously selected actions are not undone; a new plan requires a fresh approval. Work orders are listed across incidents and can be started or completed by an authenticated controller. `phase4.sql` is required after `phase3.sql` on a fresh Supabase setup; both Phase 4 migrations have been applied to the supplied project. SQLite migrates existing execution and option records into version 1. If a re-plan fails after the ETA is saved, the incident remains in `replanning` for operator investigation rather than executing an old plan.
 
@@ -349,7 +360,7 @@ Copy the **HTTPS** `https://…trycloudflare.com` origin printed by cloudflared.
 NEXT_PUBLIC_API_URL=https://YOUR-TUNNEL.trycloudflare.com npm run build
 ```
 
-`NEXT_PUBLIC_API_URL` is public; put no keys, paths or credentials in it. An unset value builds same-origin assets for a backend that serves the API at the same origin; an unset value on a standalone Vercel frontend will not reach the backend. REST and the authenticated streaming request use the configured origin and bearer token; streaming does not rely on third-party cookies. Both the dashboard and tunnel are demo-only: public exposure provides a known demo password, and the passenger rebooking endpoint is not passenger-authenticated. Do not use real data or treat this as production security. `SECURE_COOKIES=1` is appropriate for HTTPS, although cross-origin streaming uses bearer authentication rather than the cookie. The tunnel must remain running throughout the demo.
+`NEXT_PUBLIC_API_URL` is public; put no keys, paths or credentials in it. An unset value builds same-origin assets for a backend that serves the API at the same origin; an unset value on a standalone Vercel frontend will not reach the backend. REST and the authenticated streaming request use the configured origin and bearer token; streaming does not rely on third-party cookies. Keep the demo tunnel private. Do not use real data or treat this as production security. `SECURE_COOKIES=1` is appropriate for HTTPS, although cross-origin streaming uses bearer authentication rather than the cookie. The tunnel must remain running throughout the demo.
 
 ### Pre-demo checks
 
@@ -359,21 +370,21 @@ python scripts/pre_demo_check.py
 python scripts/pre_demo_check.py --live --api-url http://localhost:8000
 ```
 
-The default checks use an isolated temporary SQLite database and mocked provider; live Supabase, Gemini, Groq, and running-backend login are explicitly skipped. `--live` opts into real free-tier Gemini and Groq calls, checks Supabase seed counts, and tests the running backend's demo login. It forces Gemini failure locally when testing the real Groq fallback, and uses temporary SQLite accounting for that check. No Supabase rows are intentionally written by the script. Check current free-tier eligibility and configured provider billing before running it. Exit **0** means all checks passed; **1** means failure; **2** means at least one skipped check (not an all-clear). The health endpoint tests database reachability and reports which LLM keys are configured, not a live LLM call or provider availability. See [DEMO.md](DEMO.md) for the full timed script and fallbacks.
+The default checks use an isolated temporary SQLite database and mocked provider; live Supabase, Gemini, OpenRouter, Groq, and running-backend login are explicitly skipped. `--live` opts into real Gemini, OpenRouter Free and Groq calls, checks Supabase seed counts, and tests the running backend's demo login. It forces Gemini failure locally when testing the real Groq fallback, and uses temporary SQLite accounting for that check. No Supabase rows are intentionally written by the script. Check current free-tier eligibility and configured provider billing before running it. Exit **0** means all checks passed; **1** means failure; **2** means at least one skipped check (not an all-clear). The health endpoint tests database reachability and reports which LLM keys are configured, not a live LLM call or provider availability. See [DEMO.md](DEMO.md) for the full timed script and fallbacks.
 
 ## Phase 6 intelligence (demo scope)
 
 Apply `phase6.sql` after `phase4.sql` for a new Supabase installation. The supplied project has the corresponding migration applied. The SQL executor now orders displaced bookings by tier, tight connection (scheduled connecting departure within 60 minutes after arrival), and family/elderly flags. Ties break by booking ID. A tight connection adds 20, a family or elderly flag adds 10 once; a tight connection is only counted when it is nonnegative and scheduled times are known. The displayed rank is among the affected **bookings**, not all passengers in the network. Executors still recheck actual seats.
 
-Executed plan versions write an outcome atomically. For the learning bonus, “success” means all passengers who needed replacement seats obtained one; a plan with no displaced passengers counts as successful under that specific definition, not as a claim of overall incident success. Three comparable event/option samples are required; the bonus is rounded from 0–8 and confidence is capped at 98. Sample counts and the definition are visible via plan data.
+Executed plan versions write an outcome atomically. Seating success includes plans with no displaced passengers. After three comparable samples, the adjusted rate is (successes + 1) / (samples + 2). The historical contribution is round(8 × (2 × rate − 1)), subject to the overall 40–98 score range. The `learning.applied` field reports the actual change.
 
 `ENABLE_FORECAST=1` (default) polls Open-Meteo every 15 minutes for BLR/BOM/DEL. API errors are ignored and watches never create incidents or execute plans. `ENABLE_FORECAST=0` disables polling; the Chaos Console's simulated WATCH still works. Watches are forecasts, not guarantees. Data and log rows persist, and expired watches are omitted from the banner.
 
-K-means cluster suggestions are deterministic and reserve simulated whole-group capacity in the plan; unavailable groups are explicitly marked. During execution, the executor rechecks and locks actual inventory. A cluster whose displaced bookings are contiguous in global priority order and whose suggested vehicle fits the entire cluster is moved together. If seats have changed, members are on unaffected services, or moving the full group would jump another booking in priority order, it is split and displaced bookings are handled in global priority order. Existing bookings on services not canceled by the chosen option are never moved. Each group result is logged transactionally. Apply `phase61.sql` after `phase6.sql` for Supabase group execution; the migration has been applied to the supplied project and exercised in rolled-back SQL tests.
+Each proposed group contains the booking IDs assigned to one replacement service. Apply `phase61.sql` after `phase6.sql` for Supabase group execution. PostgreSQL executes the existing RPC inside a transaction and rolls back on an allocation mismatch. SQLite can recompute a feasible replacement under the original constraints when inventory changes and records the revised estimate. Both paths keep retained bookings on their original services.
 
-The passenger assistant has typed input and, where supported, browser SpeechRecognition/speechSynthesis. The rule-based answers query current booking data; general questions use a deterministic fallback, not free-form model answers. Recognition and available language voices depend on browser/device, microphone permission, and HTTPS; the typed fallback remains available. The existing demo passenger endpoints are not ownership-authenticated and must not be used for real passenger data.
+The passenger assistant supports typed input and local TinyASR transcription. Browser speech synthesis depends on installed voices. Deterministic answers query the booking and incident.
 
-The optional priority-3 crew/gate allocation, Bayesian negotiation and crowd estimator have not been implemented. Planner cost components and passenger alternatives ordered by arrival are displayed; capacity is rechecked when a passenger confirms.
+Planner cost components and available alternatives appear in the dashboard. The backend rechecks capacity when the passenger confirms.
 
 ## Phase 7: business-value estimates and controller tools
 
@@ -386,7 +397,7 @@ These tools use **synthetic demo data** and are not financial, legal, or operati
 - **Crew duty monitor:** the roster view estimates used and remaining duty time from each duty start and configured limit, flags remaining duty below two hours and future assignments whose scheduled arrival exceeds the duty end. It is not a certified legality calculation and does not model rest, time-zone or jurisdiction-specific regulations. SQLite demo roster start times are inferred from synthetic data; roles may be unknown.
 - **Shift handover:** the crew view generates a copyable summary of active incidents, pending approvals, recent stored decisions, duty warnings, and open work orders. Handover uses a deterministic template; free-form LLM handovers are disabled until grounded validation is available. Review it before operational use.
 
-The optional Rust/PyO3 engine was not built: this sandbox has no Rust toolchain, and Python remains the active deterministic engine. Standalone triage, automatic crew/gate allocation, Bayesian negotiation, crowd estimation, webhooks and A2A are not included in this increment.
+Python handles operational calculations. TinyASR uses a Rust WebAssembly build in the browser. There is no PyO3 dependency.
 
 ### Additional synthetic demo data
 
@@ -397,3 +408,130 @@ The optional `scripts/add_demo_data.sql` adds 30 flights/trains, 600 synthetic p
 Detector, impact and planner in `app/agents.py` each receive an allowlisted deterministic evidence slice, request JSON via the existing budgeted `get_llm()` wrapper, and validate with Pydantic and role-specific checks before a response may be cached or persisted. Impact numbers and IDs must match tool results exactly; recommendations must pass the existing crew/rules checks. Reasoning is represented by bounded categories, not arbitrary unverifiable prose. Detector passes a validated assessment to impact; impact passes one to planner. Executor remains deterministic and approval remains mandatory. LLM confidence adjustments are advisory and do not change deterministic confidence. The live call limit is 12 attempts per incident, including retries. Set `LLM_MAX_CALLS=0` to disable live calls. Check provider free-tier eligibility: zero-price aliases are accounting assumptions, not a billing guarantee.
 
 This is a **partial** multi-agent increment: tools are called by application code in a fixed sequence, not dynamically selected via native model tool calls. Detector severity remains the existing feed rule rather than a new duration/traffic rule. Communicator, triage, and an LLM supervisor were not converted. In particular there is no validated duty-legal crew assignment. Malformed, ungrounded or unavailable model results fall back to deterministic behavior. Synthetic IDs and operational summaries may be sent to configured providers; never use real passenger data. Live provider, Supabase runtime and real-browser console verification remain outstanding.
+
+## Offline planner profiling
+
+Run `python -m scripts.bench_planner --scale 10 --repeats 5` for 15,000 synthetic bookings. Use `--scale 100` for 150,000. Run separately with `--memory --repeats 1` for Python allocations excluding the input fixture. Compare the result hashes on the same UTC day. The benchmark covers impact and option generation including seat allocation. It excludes database, model and network latency.
+
+## Phase 1 operations and validation
+
+The controller dashboard uses the single verified controller email. The additional API roles use existing Supabase Auth bearer sessions and admin-controlled `app_metadata.syncria_role`. Do not grant permissions through user-editable metadata. These roles have no separate dashboard.
+
+| Role | Allowed API operations |
+|---|---|
+| observer | Read schedule, weather watches, ROI and metrics |
+| maintenance | List work orders and update their status |
+| passenger | Read or change only linked bookings through the passenger endpoints |
+
+For optional passenger enrollment set `ENABLE_PASSENGER_ONBOARDING=1` only when the reservation system supplies authoritative, unique lowercase email addresses in `passengers.contact`. The default is off. The synthetic fixtures have no verified contacts. With a confirmed Supabase Auth bearer session, POST `passenger_id` and `booking_id` as JSON to `/api/passenger/onboard`. The backend checks the unique contact, current booking and any previous link before setting `app_metadata.syncria_passenger_id`. Reassignments need administrator review. Keep manual linking for shared contacts.
+
+Authenticated `GET /api/metrics` returns worker-local request totals by route template and status class, cumulative request durations in seconds, and recovery and model counters. Metrics reset on worker restart. Aggregate per instance with an external collector before using these for alerts. Monitor recovery failures, HTTP 5xx responses and budget exhaustion. The request ID appears in response headers and structured server logs.
+
+### Disposable integration test
+
+Use a non-administrator account with the project virtual environment, PostgreSQL 17 binaries (`initdb`, `pg_ctl` and their libraries), and PostgREST 12 on PATH. Run `python scripts/validate_phase1.py` from the repository root. The harness builds a temporary loopback-only cluster in `.venv`, applies the SQL files and synthetic seed, and stops its processes on exit. It uses synthetic Auth identities and disables external models. Never expose the test PostgREST instance outside loopback. The harness deliberately exits one child process after the execution commit, resumes with a fresh worker, interrupts the first ten notifications and checks idempotent recovery. It tests passenger and staff permissions, duplicate rebooking, competing decisions and concurrent workflows. These timings describe local API tests, not production capacity.
+
+The separate live pre-demo command uses real provider keys and a running server. Use a trusted backend URL only. The live checks make synthetic model requests and sign the test controller out. They do not approve plans.
+
+## Phase 2 recovery intelligence
+
+Open **Planning rules** before creating an incident. Saved proposals keep their original constraints. The what-if simulator uses the displayed rules, reloads inventory and compares the results with the saved proposal for each letter. Simulations have no reservation or execution side effects.
+
+- **A** holds services until the end of the incident window.
+- **B** evaluates a bounded set of cancellations based on crew coverage, earliest departure, half the affected services and full cancellation. Controller feedback containing a service ID can narrow the search. It compares same-mode preference with earliest arrival and protects onward connections first.
+- **C** stages storm departures via RW-35L or uses the simulated signal bypass. For vehicle or crew incidents, or when the corridor is unavailable, it evaluates full transfer. Limited inventory can produce equivalent options.
+
+The planner considers direct air and rail services between matching hubs and checks existing onward links. It does not construct new multi-leg tickets. The default wait limit is 24 hours. Connections and mode changes each require 30 minutes by default. Inventory is allocated in passenger priority order with booking ID as a deterministic tie-breaker. A known duty end or duty start plus limit is binding. Synthetic delay tolerance is advisory unless strict crew coverage is enabled. Strict coverage also rejects missing assignments. Local crew qualifications and rest rules require separate operator validation.
+
+Use `event.constraints` on incident creation or `constraints` on the what-if endpoint. Supported fields are `objective` (balanced, cost or speed), `budget_usd`, `min_connection_min`, `mode_change_min`, `max_wait_hours`, `allow_cross_mode`, `protect_connections`, `strict_crew` and `alternate_available`. The simulator supports `cancel`, `delay` and `constraints` actions, `seats` and `crew_hours` maps keyed by service ID, and an `unavailable` service list.
+
+### Illustrative USD estimates
+
+Canceled bookings accrue 10% of fare when rebooked or the full fare when unassigned. Replacement processing costs $25, mode changes $20, connection support $75 per at-risk link and passenger delay $15 per hour. Delayed aircraft cost $180 per hour and trains $60. Alternate routing adds $350 per aircraft or $150 per train. Components round to whole dollars. Regulatory exposure is displayed separately. Replace these assumptions with operator data before financial use.
+
+The planner sorts by eligibility, crew safety, unassigned count and objective score. Points include estimated cost, weighted passenger-hours multiplied by 20 for balanced, 60 for speed or zero for cost, plus 150 per at-risk link, 500 per unassigned booking and 250 per unassigned medic or gold booking. Confidence breaks ties. The confidence index starts at 98 with visible penalties for crew, missing coverage, seat shortages, connections, delay, tight inventory and constraints. Historical seating outcomes provide a limited adjustment. The index has no validated probability interpretation.
+
+Run `python -m pytest -q`, `node tests/test_recovery_ui.cjs`, `node tests/test_schedule_ui.cjs` and `npm run build`. The disposable PostgreSQL harness in `scripts/validate_phase1.py` also verifies a concurrent seat change rolls back and actual assignments match the approved manifest.
+
+## Phase 3 agent orchestration
+
+LangGraph runs detection, impact analysis and planning, then pauses for explicit controller approval. The planning step calls the memory agent and estimates maintenance time. The controller brief separates the ranked proposal from any validated model advice and shows cost, delay, connection risk, confidence, and the proposed maintenance response. Operational agents use deterministic tools. A model cannot approve or execute a plan.
+
+After approval, the execution agent verifies the decision version. The transaction records booking changes, a work order where applicable and a replayable execution result. The same transaction persists the estimated inspection window. PostgreSQL requires a matching asset in the asset registry. Crew absence goes to crew scheduling. No maintenance work order is needed for staffing alone.
+
+The simulated dispatch window starts at execution. It uses the greater of the incident duration and the inspection minimum, then adds a verification allowance. The minimum and allowance in minutes are 30 and 15 for weather, 60 and 30 for signals, and 120 and 45 for engine faults. These are illustrative planning assumptions. Qualified personnel determine actual repair and clearance. Replanning preserves the original order and maintenance progress.
+
+The notification agent prepares one initial in-app message per affected passenger per plan version. English, Hindi, Tamil and Spanish are supported. Authenticated passengers can choose from current offers for their own booking. The store rechecks inventory before recording the change and localized confirmation. A restart after execution resumes notification from the committed result.
+
+### Optional Graphify memory
+
+Local incident outcomes work without additional configuration. To enable remote memory in the backend, set these variables locally and restart the server.
+
+| Variable | Value |
+|---|---|
+| `GRAPHIFY_MCP_URL` | Trusted HTTPS Graphify streamable HTTP endpoint exposing `remember` and `recall` |
+| `GRAPHIFY_MCP_TOKEN` | Server-side bearer credential for that endpoint |
+| `GRAPHIFY_REPOSITORY` | Repository identifier such as owner/name |
+
+A Codex connector session does not automatically configure the running API. Each remote operation has a five-second timeout. Writes are best effort for executions with displaced bookings. A record contains the disruption type, option letter, seating result and a stable opaque reference derived from incident ID and plan version. Replays reuse the same session identifier. The controller sees only recognized, deduplicated markers returned in recall facts. Graphify summaries remain advisory. Local outcomes alone adjust confidence to avoid counting evidence twice. A responding server may still require workspace review before a note becomes visible.
+
+Run `python -m pytest -q` for the offline suite including an in-process MCP server. The PostgreSQL validation harness checks the maintenance result across a simulated worker crash. Run `node tests/test_recovery_ui.cjs` for controller brief rendering and approval gating.
+
+## Phase 4 voice, crowd monitoring and health alarms
+
+### Local setup
+
+After installing the Python requirements, run the following commands from the repository root.
+
+```sh
+python scripts/install_perception.py
+npm run build
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+The installer verifies SHA-256 hashes against `scripts/perception.json`. The downloaded models and runtimes live in the ignored `.cache/perception` directory. Install before starting FastAPI. Static hosting requires this step **before** building on the host, or publishing the locally built `dist` directory with its `perception` assets. A build without the assets can still serve typed booking assistance. Use HTTPS on phones and other remote devices. Localhost works for browser testing. No additional model API keys are needed.
+
+### Passenger voice
+
+Under **Passenger view**, select a traveler, then copy the private booking link for that verified traveler. The controller needs a configured `PASSENGER_SIGNING_KEY`. The link carries a signed, booking-scoped bearer token in the fragment. The mobile page removes the fragment on open. Treat the original link as sensitive until it expires in 15 minutes. Ending the kiosk session clears the display and local interaction state. The original link remains valid until expiration. Use an isolated browser profile for a shared kiosk. The passenger page resets after two minutes without input.
+
+Choose English, Hindi, Tamil or Spanish. Tap Speak, ask about the journey and stop recording within 12 seconds. Check the transcript before submitting it. Ask to change the flight or train, then say or type an option number, or tap a service. Review the departure and explicitly confirm the change. Speech commands alone never commit a booking. Times in the offer list are UTC. This is a mobile web and kiosk flow. It does not accept telephone calls.
+
+[TinyASR](https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84) runs locally in a dedicated WebAssembly worker with the selected language model and Silero VAD. The browser downloads about 32 to 39 MB for the selected model. Only submitted question text and booking scope go to the application. Read-aloud uses the browser speech service, whose available voices and network use depend on the device. Keep typed input available. Initial synthetic eSpeak clips produced poor recognition in Hindi, Tamil and Spanish. Short human recordings passed. Verify accuracy with representative accents, noise and devices before operational use.
+
+### Camera monitoring
+
+Open **Camera** in the dashboard, choose the entire frame or center lane and set a people threshold. Start the camera after confirming permission to monitor the area. [MediaPipe Tasks Vision](https://ai.google.dev/edge/mediapipe/solutions/vision/object_detector/web_js) with EfficientDet Lite0 detects people locally. It samples approximately every 800 ms plus inference time and counts boxes whose centers lie inside the zone. The displayed estimate is the median of up to five samples. After three samples, Busy begins at 75% of the chosen threshold and High begins at 100%. Stop, close the panel or leave the view to release the camera.
+
+The estimate is an occupancy indicator. It cannot determine physical density, queue wait times, identities or safe occupancy. Occlusion and camera placement can cause errors. Frames are neither saved nor uploaded by this application. Operators must verify the scene. The estimate never triggers automated changes.
+
+### Asset health
+
+Authenticated controllers can use the dashboard or POST JSON to `/api/asset-health`. The example below uses a stable upstream event identifier.
+
+```json
+{"event_id":"sensor-42","asset_id":"AK-204","alarm":"engine_temperature","severity":"critical"}
+```
+
+Engine alarms use a scheduled flight ID. Rail alarms use a scheduled signal asset such as `S-12`. Supabase requires a registered maintenance asset. Reusing an event ID returns the original incident. Conflicting payloads return HTTP 409. A new incident uses the first matching scheduled departure as the simulated window start. The operational planning hours below are illustrative. Phase 3 inspection minimums and verification allowances still apply to work orders.
+
+| Alarm | Warning hours | Critical hours |
+|---|---:|---:|
+| engine_vibration | 2 | 4 |
+| engine_temperature | 3 | 5 |
+| signal_loss | 1 | 3 |
+| track_circuit | 2 | 4 |
+
+The system automatically proposes a team, symptom, priority and estimate. Only controller approval dispatches the order and executes the recovery plan. No external equipment feed is connected by default.
+
+### Verification
+
+Run `python -m pytest -q`, `node tests/test_perception.cjs`, `node tests/test_recovery_ui.cjs`, and `node tests/test_schedule_ui.cjs`. The PostgreSQL harness also covers conflicting approvals of a signal alarm. The optional browser checks use installed Chrome and the Python Playwright package. Place a short WAV of “Where is my flight?” at `.venv/question.wav` and [OpenCV basketball1.png](https://github.com/opencv/opencv/blob/4.x/samples/data/basketball1.png) at `.venv/people.png`. Then run the following after building.
+
+```sh
+python scripts/fleurs_samples.py
+python scripts/verify_perception.py .venv/question.wav .venv/people.png
+python -m scripts.verify_kiosk .venv/question.wav
+```
+
+The fixture helper retrieves short development clips and reference text from [Google FLEURS](https://huggingface.co/datasets/google/fleurs) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Samples stay in the ignored virtual environment. The test compares normalized character sequences on one sample per language. It does not measure word error rate across a population. Browser verification uses a loopback server, synthetic data and virtual media devices.
