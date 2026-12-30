@@ -177,9 +177,123 @@ fn scan_cascade<'py>(
     Ok((affected, inbound, missed))
 }
 
+#[pyfunction]
+fn rank_passengers(py: Python<'_>, rows: Vec<(String, String, bool, bool)>)
+    -> Vec<(usize, i32)> {
+    py.allow_threads(|| {
+        let mut ranked: Vec<_> = rows.into_iter().enumerate().map(|(index, (id, tier, tight, support))| {
+            let base = match tier.as_str() { "medic" => 100, "gold" => 80, "silver" => 60, _ => 40 };
+            (index, id, base + 20 * tight as i32 + 10 * support as i32)
+        }).collect();
+        ranked.sort_unstable_by(|a,b| b.2.cmp(&a.2).then(a.1.cmp(&b.1)).then(a.0.cmp(&b.0)));
+        ranked.into_iter().map(|(index, _, score)| (index, score)).collect()
+    })
+}
+
+type MetricBooking = (usize, Option<usize>, bool, f64, f64);
+type Metrics = (Vec<usize>, usize, usize, usize, usize, usize, f64, f64, f64);
+
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn measure_option(
+    py: Python<'_>, services: Vec<Service>, bookings: Vec<MetricBooking>,
+    assignments: Vec<Option<usize>>, canceled: Vec<bool>, delays: Vec<f64>,
+    inbound: Vec<(Option<usize>, Option<usize>)>, minimum: f64, transfer: f64,
+) -> PyResult<Metrics> {
+    let size = services.len();
+    if size != canceled.len() || size != delays.len() || bookings.len() != assignments.len()
+        || bookings.iter().any(|b| b.0 >= size || b.1.is_some_and(|i| i > size))
+        || assignments.iter().flatten().any(|&i| i >= size)
+        || inbound.iter().any(|&(a,b)| [a,b].into_iter().flatten().any(|i| i >= size))
+    {
+        return Err(PyValueError::new_err("Invalid option metrics input"));
+    }
+    Ok(py.allow_threads(|| {
+        let connects = |target: usize, arrival: f64, next: usize| {
+            let (_, _, _, _, destination, mode, unknown, _) = services[target];
+            let (departure, _, _, origin, _, next_mode, _, closed) = services[next];
+            let buffer = if mode != next_mode { minimum.max(transfer) } else { minimum };
+            !unknown && !closed && !canceled[next] && target != next && destination == origin
+                && arrival + buffer <= departure + delays[next]
+        };
+        let mut counts = vec![0; size];
+        let (mut switches, mut missed, mut priority_missed, mut unassigned, mut seated) = (0,0,0,0,0);
+        let (mut hours, mut weighted, mut compensation) = (0.0,0.0,0.0);
+        for ((source, next, priority, fare, weight), assigned) in bookings.into_iter().zip(assignments) {
+            let target = if canceled[source] {
+                counts[source] += 1;
+                compensation += fare * if assigned.is_some() { 0.1 } else { 1.0 };
+                if let Some(index) = assigned {
+                    switches += usize::from(services[source].5 != services[index].5);
+                    seated += usize::from(priority);
+                } else {
+                    unassigned += usize::from(priority);
+                }
+                assigned
+            } else {
+                Some(source)
+            };
+            if let Some(index) = target {
+                let arrival = services[index].1 + delays[index];
+                let delay = (arrival - services[source].1).max(0.0) / 3600.0;
+                hours += delay;
+                weighted += delay * weight;
+            }
+            if let Some(next) = next {
+                if next == size || !target.is_some_and(|index| connects(index, services[index].1 + delays[index], next)) {
+                    missed += 1;
+                    priority_missed += usize::from(priority);
+                }
+            }
+        }
+        for (source, next) in inbound {
+            if !matches!((source, next), (Some(a), Some(b)) if connects(a, services[a].1, b)) {
+                missed += 1;
+            }
+        }
+        (counts, switches, missed, priority_missed, unassigned, seated, hours, weighted, compensation)
+    }))
+}
+
+#[pyfunction]
+#[pyo3(signature = (affected, crew_driven, forced, reliable))]
+fn recovery_candidates(
+    affected: Vec<String>, crew_driven: Vec<String>, forced: Option<String>, reliable: bool,
+) -> Vec<(Vec<String>, bool)> {
+    let half = (affected.len() / 2).max(1).min(affected.len());
+    let groups = if let Some(service) = forced {
+        vec![vec![service]]
+    } else {
+        vec![crew_driven, affected.iter().take(1).cloned().collect(),
+             affected[..half].to_vec(), affected]
+    };
+    let mut unique = Vec::new();
+    for group in groups {
+        if !group.is_empty() && !unique.contains(&group) {
+            unique.push(group);
+        }
+    }
+    if unique.is_empty() {
+        unique.push(Vec::new());
+    }
+    let mut choices = Vec::new();
+    for group in unique {
+        if reliable {
+            choices.push((group.clone(), false));
+            choices.push((group, true));
+        } else {
+            choices.push((group, false));
+        }
+    }
+    choices
+}
+
 #[pymodule]
 fn _syncria_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<SeatAllocator>()?;
     module.add_function(wrap_pyfunction!(scan_cascade, module)?)?;
-    module.add_function(wrap_pyfunction!(index_routes, module)?)
+    module.add_function(wrap_pyfunction!(index_routes, module)?)?;
+    module.add_function(wrap_pyfunction!(rank_passengers, module)?)?;
+    module.add_function(wrap_pyfunction!(measure_option, module)?)?;
+    module.add_function(wrap_pyfunction!(recovery_candidates, module)?)
 }

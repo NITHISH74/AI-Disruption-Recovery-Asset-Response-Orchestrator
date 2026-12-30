@@ -5,12 +5,17 @@ A proposal reserves capacity in its own simulation only.
 """
 import os
 from collections import Counter, defaultdict
-from .native_seats import NativeSeats, SeatAllocator
+from .native_seats import NativeSeats, SeatAllocator, measure_option
 
 try:
     from _syncria_native import index_routes
 except ImportError:
     index_routes = None
+
+try:
+    from _syncria_native import recovery_candidates
+except ImportError:
+    recovery_candidates = None
 from datetime import datetime, timezone
 from typing import Literal
 
@@ -104,11 +109,13 @@ class Inventory:
                     self.routes[v['origin'],v['destination'],v['mode']].append(v['id'])
             for route in self.routes.values():
                 route.sort(key=lambda k:(k in self.unknown_arrival,self.arr[k],self.dep[k],k))
-        self.native = NativeSeats(self) if SeatAllocator and os.getenv("SYNCRIA_NATIVE_SEATS") == "1" else None
+        self.native_options = measure_option is not None and recovery_candidates is not None and os.getenv("SYNCRIA_NATIVE_OPTIONS") == "1"
+        self.native_seats = SeatAllocator is not None and os.getenv("SYNCRIA_NATIVE_SEATS") == "1"
+        self.native = NativeSeats(self) if self.native_seats or self.native_options else None
 
     def allocate(self, ordered, canceled, delays, fastest):
         """Priority-first assignment. Keep a cursor per source and mode as seats fill."""
-        if self.native is not None:
+        if self.native_seats:
             return self.native.allocate(ordered,canceled,delays,fastest)
         seats = {}
         cursors = {}
@@ -281,34 +288,40 @@ def simulate(inv, impact, event, ordered, code, cancel_ids, fastest=False):
         groups.append(dict(vehicle_id=key,booking_ids=members,size=len(members),
             destination=v['destination'],origin=v['origin'],mode=v['mode'],
             departure=v['departure'],arrival=v.get('arrival'),seats_left=v['available_seats']-len(members)))
-    counts = Counter()
-    mode_changes = missed = priority_missed = priority_unassigned = priority_seated = 0
-    hours = weighted = compensation = 0.
-    for b in ordered:
-        source = b['vehicle_id']
-        priority = b['tier'] in ('medic','gold')
-        target = source
-        if source in canceled:
-            counts[source]+=1
-            target = assigned.get(b['booking_id'])
-            fare = float(b.get('fare',200))
-            compensation += fare*(.1 if target else 1)
-            if target:
-                priority_seated += priority
-                mode_changes += inv.services[source]['mode']!=inv.services[target]['mode']
-            else:
-                priority_unassigned += priority
-        arrival = inv.arr[target]+delays.get(target,0) if target else None
-        if not inv.connects(target,arrival,b.get('connecting_vehicle_id'),canceled,delays):
-            missed += 1
-            priority_missed += priority
-        if arrival is not None:
-            delay = max(0,arrival-inv.arr[source])/3600
-            hours += delay
-            weighted += delay*({'medic':3,'gold':2,'silver':1.5}.get(b['tier'],1))
-    for source,connection in impact.get('inbound_links',[]):
-        if source not in inv.arr or not inv.connects(source,inv.arr[source],connection,canceled,delays):
-            missed += 1
+    inbound = impact.get('inbound_links', [])
+    metrics = inv.native.metrics(ordered, assigned, canceled, delays, inbound) if inv.native_options else None
+    if metrics is not None:
+        (counts, mode_changes, missed, priority_missed, priority_unassigned,
+         priority_seated, hours, weighted, compensation) = metrics
+    else:
+        counts = Counter()
+        mode_changes = missed = priority_missed = priority_unassigned = priority_seated = 0
+        hours = weighted = compensation = 0.
+        for b in ordered:
+            source = b['vehicle_id']
+            priority = b['tier'] in ('medic','gold')
+            target = source
+            if source in canceled:
+                counts[source]+=1
+                target = assigned.get(b['booking_id'])
+                fare = float(b.get('fare',200))
+                compensation += fare*(.1 if target else 1)
+                if target:
+                    priority_seated += priority
+                    mode_changes += inv.services[source]['mode']!=inv.services[target]['mode']
+                else:
+                    priority_unassigned += priority
+            arrival = inv.arr[target]+delays.get(target,0) if target else None
+            if not inv.connects(target,arrival,b.get('connecting_vehicle_id'),canceled,delays):
+                missed += 1
+                priority_missed += priority
+            if arrival is not None:
+                delay = max(0,arrival-inv.arr[source])/3600
+                hours += delay
+                weighted += delay*({'medic':3,'gold':2,'silver':1.5}.get(b['tier'],1))
+        for source,connection in inbound:
+            if source not in inv.arr or not inv.connects(source,inv.arr[source],connection,canceled,delays):
+                missed += 1
     unassigned = sum(counts.values())-len(assigned)
     violations = [k for k,d in delays.items() if k in inv.margins and d>inv.margins[k]]
     unknown = sorted((set(delays)|set(manifest))-inv.margins.keys())
@@ -361,15 +374,19 @@ def generate_options(impact, event, vehicles, feedback=''):
     # Limit search width independently of incident size. Evaluate crew-driven,
     # narrow, partial and whole-incident cancellations with fresh seat ledgers.
     crew_driven = delay['crew_violations'] + (delay['unknown_crew'] if rules.strict_crew else [])
-    sets = [[forced]] if forced else [crew_driven,ids[:1],ids[:max(1,len(ids)//2)],ids]
-    unique = list(dict.fromkeys(tuple(group) for group in sets if group)) or [()]
     # Avoid optimizing arrival time against guessed durations.
     affected_routes = {(inv.services[k]['origin'],inv.services[k]['destination']) for k in ids}
     reliable = not any(k in inv.unknown_arrival for route,keys in inv.routes.items()
                        if route[:2] in affected_routes for k in keys)
-    candidates = [simulate(inv,impact,event,ordered,'B',list(group),fastest)
-                  for group in unique for fastest in (False,True)
-                  if not fastest or reliable]
+    if inv.native_options:
+        choices = recovery_candidates(ids, crew_driven, forced, reliable)
+    else:
+        sets = [[forced]] if forced else [crew_driven,ids[:1],ids[:max(1,len(ids)//2)],ids]
+        unique = list(dict.fromkeys(tuple(group) for group in sets if group)) or [()]
+        choices = [(list(group), fastest) for group in unique for fastest in (False, True)
+                   if not fastest or reliable]
+    candidates = [simulate(inv, impact, event, ordered, 'B', group, fastest)
+                  for group, fastest in choices]
     evaluated = score_options(candidates,rules.model_dump())
     mix = candidates[min(range(len(candidates)),key=lambda i:preference(evaluated[i]))]
     mix['search_count'] = len(candidates)

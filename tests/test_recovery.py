@@ -75,11 +75,11 @@ def test_native_plans_match_python(monkeypatch):
         for constraints in ({}, {'allow_cross_mode': False}, {'protect_connections': True},
                             {'strict_crew': True, 'objective': 'speed'}):
             event = dict(type=kind, duration_h=2, constraints=constraints)
-            for feature in ('IMPACT', 'ROUTES', 'SEATS'):
+            for feature in ('IMPACT', 'ROUTES', 'SEATS', 'OPTIONS', 'PRIORITY'):
                 monkeypatch.setenv('SYNCRIA_NATIVE_'+feature, '0')
             impact = compute_cascade(vehicles, bookings, crew, event)
             expected = generate_options(impact, event, vehicles)
-            for feature in ('IMPACT', 'ROUTES', 'SEATS'):
+            for feature in ('IMPACT', 'ROUTES', 'SEATS', 'OPTIONS', 'PRIORITY'):
                 monkeypatch.setenv('SYNCRIA_NATIVE_'+feature, '1')
             native_impact = compute_cascade(vehicles, bookings, crew, event)
             assert native_impact == impact
@@ -109,3 +109,27 @@ def test_native_cascade_connection_edges(monkeypatch):
     assert expected['inbound_links'] == [('IN', 'A')]
     monkeypatch.setenv('SYNCRIA_NATIVE_IMPACT', '1')
     assert compute_cascade(vehicles, bookings, [], event) == expected
+
+
+def test_native_priority_order_and_scores(monkeypatch):
+    pytest.importorskip('_syncria_native')
+    from app.intelligence import priority_order, priority_ranks
+
+    vehicles = [service('A', '08:00', '09:00'), service('B', '10:00', '11:00'),
+                service('C', '09:59', '10:30'), dict(service('D', '09:02', '10:00'), departure='invalid')]
+    bookings = [
+        dict(booking_id=key, vehicle_id='A', connecting_vehicle_id=onward, tier=tier, **extra)
+        for key, onward, tier, extra in [
+            ('z', 'B', 'gold', {}), ('a', 'C', 'gold', {}), ('m', 'D', 'medic', {'family': True}),
+            ('b', 'missing', 'other', {'special': 'FAMILY seating'}), ('c', None, 'silver', {'elderly': True}),
+            ('a', 'C', 'gold', {'tag': 'second'}),
+        ]
+    ]
+    monkeypatch.setenv('SYNCRIA_NATIVE_PRIORITY', '0')
+    expected = priority_order(bookings, vehicles)
+    scores = priority_ranks(bookings, vehicles)
+    assert expected[0]['booking_id'] == 'm'
+    assert scores['z']['score'] == 80 and scores['a']['score'] == 100
+    monkeypatch.setenv('SYNCRIA_NATIVE_PRIORITY', '1')
+    assert priority_order(bookings, vehicles) == expected
+    assert priority_ranks(bookings, vehicles) == scores

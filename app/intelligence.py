@@ -1,27 +1,54 @@
 """Deterministic operational intelligence, independent of text generation."""
+import os
 from datetime import datetime
+
+try:
+    from _syncria_native import rank_passengers
+except ImportError:
+    rank_passengers = None
 from collections import Counter
 
-def priority_score(booking, vehicles):
-    score={'medic':100,'gold':80,'silver':60,'regular':40}.get(booking.get('tier'),40)
+def priority_factors(booking, vehicles):
+    tight = False
     source=vehicles.get(booking.get('vehicle_id')); connection=vehicles.get(booking.get('connecting_vehicle_id'))
     if source and connection and source.get('arrival') and connection.get('departure'):
         try:
             arrival=datetime.fromisoformat(source['arrival'].replace('Z','+00:00'))
             departure=datetime.fromisoformat(connection['departure'].replace('Z','+00:00'))
             minutes=(departure-arrival).total_seconds()/60
-            if 0 <= minutes < 60: score+=20
+            tight = 0 <= minutes < 60
         except (ValueError,TypeError): pass
     special=str(booking.get('special') or '').lower()
-    if booking.get('family') or booking.get('elderly') or 'family' in special or 'elderly' in special: score+=10
-    return score
+    support = bool(booking.get('family') or booking.get('elderly') or 'family' in special or 'elderly' in special)
+    return tight, support
+
+def priority_score(booking, vehicles):
+    score = {'medic': 100, 'gold': 80, 'silver': 60, 'regular': 40}.get(booking.get('tier'), 40)
+    tight, support = priority_factors(booking, vehicles)
+    return score + 20*tight + 10*support
+
+def native_ranks(bookings, lookup):
+    if rank_passengers is None or os.getenv('SYNCRIA_NATIVE_PRIORITY') != '1' or not isinstance(bookings, list):
+        return None
+    try:
+        rows = [(b['booking_id'], b.get('tier') or '', *priority_factors(b, lookup)) for b in bookings]
+        return rank_passengers(rows)
+    except (TypeError, UnicodeEncodeError):
+        return None
 
 def priority_order(bookings, vehicles):
     lookup={v['id']:v for v in vehicles} if isinstance(vehicles,list) else vehicles
+    ranked = native_ranks(bookings, lookup)
+    if ranked is not None:
+        return [bookings[index] for index, _ in ranked]
     return sorted(bookings,key=lambda b:(-priority_score(b,lookup),b['booking_id']))
 
 def priority_ranks(bookings,vehicles):
     lookup={v['id']:v for v in vehicles}
+    ranked = native_ranks(bookings, lookup)
+    if ranked is not None:
+        return {bookings[index]['booking_id']: {'rank': rank, 'total': len(ranked), 'score': score}
+                for rank, (index, score) in enumerate(ranked, 1)}
     ordered=priority_order(bookings,lookup); total=len(ordered)
     return {b['booking_id']:{'rank':i+1,'total':total,'score':priority_score(b,lookup)} for i,b in enumerate(ordered)}
 
