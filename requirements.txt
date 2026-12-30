@@ -5,3 +5,5 @@ python-dotenv>=1,<2
 langgraph>=0.3,<2
 langgraph-checkpoint-postgres>=2,<4
 psycopg[binary,pool]>=3.2,<4
+langgraph-checkpoint-sqlite>=2,<4
+mcp>=1.30,<2

@@ -12,7 +12,7 @@ def context(tmp_path,monkeypatch):
     store=SQLiteStore(); v,b,c=store.network_data()
     for name,value in [('store',store),('vehicles',v),('passengers',b),('crew',c)]: monkeypatch.setattr(main,name,value)
     client=TestClient(main.app)
-    auth={'Authorization':'Bearer '+client.post('/api/login',json={'email':'controller@syncria.ai','password':'syncria123'}).json()['token']}
+    auth={'Authorization':'Bearer '+client.post('/api/login',json={'email':'controller@syncria.ai','password':'test-secret'}).json()['token']}
     return store,client,auth
 
 def test_savings_and_compensation_known_values():
@@ -98,3 +98,23 @@ def test_incident_index_retains_completed_for_report(tmp_path,monkeypatch):
     index=client.get('/api/incidents',headers=auth).json()
     assert next(i for i in index if i['id']==incident)['status']=='done'
     assert client.get('/api/incidents/'+incident+'/audit',headers=auth).status_code==200
+
+
+def test_policy_projection_and_blocked_approval(tmp_path,monkeypatch):
+    store,client,auth=context(tmp_path,monkeypatch)
+    incident=client.post('/api/incidents',headers=auth,json={'event':{'type':'storm','constraints':{'budget_usd':0}}}).json()['incident_id']
+    url='/api/incidents/'+incident
+    state=client.get(url,headers=auth).json()
+    assert all(not o['approvable'] for o in state['options'])
+    assert client.post(url+'/decision',headers=auth,json={'action':'approve','option_id':'A'}).status_code==409
+    target=state['options'][1]['groups'][0]['vehicle_id']
+    scenario={'action':'constraints','constraints':{'budget_usd':None,'objective':'speed'},
+              'seats':{target:0},'crew_hours':{state['impact']['affected_vehicles'][0]:0}}
+    response=client.post(url+'/what-if',headers=auth,json=scenario)
+    assert response.status_code==200
+    data=response.json()
+    assert data['recommended_option'] and data['dry_run']
+    assert all('delta' in o and all(g['vehicle_id']!=target for g in o['groups']) for o in data['options'])
+    assert client.get(url,headers=auth).json()['options']==state['options']
+    scenario['seats'][target]=-1
+    assert client.post(url+'/what-if',headers=auth,json=scenario).status_code==400

@@ -22,7 +22,7 @@ def test_latest_returns_newest_active_even_if_newer_incident_finished(tmp_path,m
     client=TestClient(main.app)
     first=client.post('/api/incidents',json={'event':{'type':'storm'}}).json()['incident_id']
     second=client.post('/api/incidents',json={'event':{'type':'signal'}}).json()['incident_id']
-    token=client.post('/api/login',json={'email':'controller@syncria.ai','password':'syncria123'}).json()['token']
+    token=client.post('/api/login',json={'email':'controller@syncria.ai','password':'test-secret'}).json()['token']
     assert client.post('/api/incidents/'+second+'/decision',headers={'Authorization':'Bearer '+token},json={'action':'approve','option_id':'A'}).status_code==200
     assert client.get('/api/incidents/latest').json()['id']==first
 

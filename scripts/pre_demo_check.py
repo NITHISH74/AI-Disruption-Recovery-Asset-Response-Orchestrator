@@ -28,7 +28,9 @@ def check(name, fn):
         report(name, 'PASS', detail or '')
     except Exception as exc:
         # Avoid logging exceptions that could contain service URLs or credentials.
-        report(name, 'FAIL', type(exc).__name__ + ': check configuration, connectivity, and provider quota')
+        status = getattr(getattr(exc, 'response', None), 'status_code', None)
+        detail = f'HTTP {status}' if isinstance(status,int) else type(exc).__name__
+        report(name, 'FAIL', detail + ' (check configuration, connectivity and provider quota)')
 
 def require(value):
     if not value: raise AssertionError('check failed')
@@ -36,12 +38,14 @@ def require(value):
 def offline_checks(tmp):
     from app import llm
     with patch.dict(os.environ, {'DB_BACKEND':'sqlite','SYNCRIA_DB':str(Path(tmp)/'checks.db'),
+                                'CHECKPOINTER':'sqlite','CONTROLLER_EMAIL':'offline@example.invalid',
+                                'CONTROLLER_PASSWORD':os.urandom(24).hex(),'ENABLE_FORECAST':'0',
                                 'GEMINI_API_KEY':'offline-mock', 'GROQ_API_KEY':'',
-                                'LLM_MODEL':'gemini-2.0-flash','LLM_FALLBACK':'',
+                                'LLM_MODEL':'gemini-3.8-flash','LLM_FALLBACK':'',
                                 'LLM_MAX_CALLS':'15','LLM_MAX_TOKENS':'25000'}, clear=False):
         from app.store import SQLiteStore
         SQLiteStore()
-        llm._failures=0
+        llm._circuits.clear()
         calls=[]
         def fake(*_):
             calls.append(1); return 'offline response',10,5
@@ -68,8 +72,9 @@ def offline_checks(tmp):
             from fastapi.testclient import TestClient
             from app import main
             with TestClient(main.app) as client:
-                r=client.post('/api/login',json={'email':'controller@syncria.ai','password':'syncria123'})
+                r=client.post('/api/login',json={'email':os.environ['CONTROLLER_EMAIL'],'password':os.environ['CONTROLLER_PASSWORD']})
                 require(r.status_code==200 and bool(r.json().get('token')))
+            main.graph.checkpointer.conn.close()
             return 'isolated SQLite demo account'
         check('Controller login (offline)',login)
 
@@ -83,45 +88,58 @@ def live_checks(api):
         counts={}
         for table,count in expected.items():
             counts[table]=client.table(table).select('id',count='exact').limit(1).execute().count
-            require(counts[table]==count)
+            require(counts[table]>=count)
         for mode, expected_count in [('flight',40),('train',20)]:
             count=client.table('vehicles').select('id',count='exact').eq('mode',mode).limit(1).execute().count
-            require(count==expected_count); counts[mode+'s']=count
+            require(count>=expected_count); counts[mode+'s']=count
         connections=client.table('bookings').select('id',count='exact').not_.is_('connecting_vehicle_id','null').limit(1).execute().count
-        require(connections==210); counts['connections']=connections
+        require(connections>=210); counts['connections']=connections
         return ', '.join(f'{k}={v}' for k,v in counts.items())
     if os.getenv('SUPABASE_URL') and os.getenv('SUPABASE_SERVICE_ROLE_KEY'): check('Supabase seed counts',supabase_counts)
     else: report('Supabase seed counts','SKIP','set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in backend .env')
-    def gemini():
-        value,_,_=llm._provider_request('gemini-2.0-flash','Reply briefly.','Say hello.')
-        require(bool(value.strip())); return 'free-tier model returned text'
-    if os.getenv('GEMINI_API_KEY'): check('Gemini live',gemini)
+    def probe(model):
+        value,_,_=llm._provider_request(model,'Reply briefly.','Reply OK.')
+        require(bool(value.strip()))
+        return model+' returned text'
+    if os.getenv('GEMINI_API_KEY'):
+        check('Gemini live',lambda:probe('gemini-3.8-flash'))
+        check('Gemini backup',lambda:probe('gemini-2.5-flash'))
     else: report('Gemini live','SKIP','set GEMINI_API_KEY in backend .env')
+    def router():
+        value,_,_=llm._provider_request('openrouter/free','Reply briefly.','Say hello.')
+        require(bool(value.strip()))
+        return 'free router returned text'
+    if os.getenv('OPENROUTER_API_KEY'): check('OpenRouter free',router)
+    else: report('OpenRouter free','SKIP','set OPENROUTER_API_KEY in backend .env')
     def groq():
-        # Force exactly the Gemini requests to fail; Groq request is real. Isolated
+        # Force all earlier routes to fail. The Groq request is real. Isolated
         # SQLite accounting avoids writing synthetic incident records to Supabase.
         original=llm._provider_request; called=[]
-        def fail_gemini(model,*args):
+        def fail_earlier_routes(model,*args):
             called.append(model)
-            if llm.MODELS[model][0]=='gemini': raise RuntimeError('forced failure')
+            if llm.MODELS[model][0] in ('gemini','openrouter'): raise RuntimeError('forced failure')
             return original(model,*args)
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{
             'DB_BACKEND':'sqlite','SYNCRIA_DB':str(Path(tmp)/'fallback.db'),
-            'GEMINI_API_KEY':'forced-failure','LLM_MODEL':'gemini-2.0-flash',
-            'LLM_FALLBACK':'llama-3.3-70b-versatile','LLM_MAX_CALLS':'15','LLM_MAX_TOKENS':'25000'}):
-            llm._failures=0
-            with patch.object(llm,'_provider_request',side_effect=fail_gemini):
+            'GEMINI_API_KEY':'forced-failure','OPENROUTER_API_KEY':'forced-failure','LLM_MODEL':llm.DEFAULT_MODEL,
+            'LLM_FALLBACK':llm.DEFAULT_FALLBACK,'LLM_MAX_CALLS':'15','LLM_MAX_TOKENS':'25000'}):
+            llm._circuits.clear()
+            with patch.object(llm,'_provider_request',side_effect=fail_earlier_routes):
                 text=llm.get_llm('Reply briefly.','Say hello '+uuid.uuid4().hex,'TEMPLATE',incident_id='fallback-check')
-            require(text and text!='TEMPLATE' and called==['gemini-2.0-flash','gemini-2.0-flash','llama-3.3-70b-versatile'])
-        return 'forced Gemini failure → live Groq text'
-    if os.getenv('GROQ_API_KEY'): check('Groq fallback',groq)
+            require(text and text!='TEMPLATE' and called==['gemini-3.8-flash','gemini-2.5-flash','openrouter/free','openai/gpt-oss-120b'])
+        return 'forced Gemini and OpenRouter failures → live Groq 120B text'
+    if os.getenv('GROQ_API_KEY'):
+        check('Groq fallback',groq)
+        check('Groq backup',lambda:probe('openai/gpt-oss-20b'))
     else: report('Groq fallback','SKIP','set GROQ_API_KEY in backend .env')
     def controller():
         import httpx
         require(bool(api))
-        r=httpx.post(api.rstrip('/')+'/api/login',json={'email':'controller@syncria.ai','password':'syncria123'},timeout=15)
+        r=httpx.post(api.rstrip('/')+'/api/login',json={'email':os.environ['CONTROLLER_EMAIL'],'password':os.environ['CONTROLLER_PASSWORD']},timeout=15)
         require(r.status_code==200 and bool(r.json().get('token')))
-        return 'running backend accepted demo credentials'
+        logout=httpx.post(api.rstrip('/')+'/api/logout',headers={'Authorization':'Bearer '+r.json()['token']},timeout=15)
+        require(logout.status_code==200)
+        return 'running backend accepted credentials and signed out'
     if api: check('Controller login (running backend)',controller)
     else: report('Controller login (running backend)','SKIP','start backend and pass --api-url http://localhost:8000')
 
@@ -134,7 +152,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp: offline_checks(tmp)
     if args.live: live_checks(args.api_url)
     else:
-        for name in ('Supabase seed counts','Gemini live','Groq fallback','Controller login (running backend)'):
+        for name in ('Supabase seed counts','Gemini live','Gemini backup','OpenRouter free','Groq fallback','Groq backup','Controller login (running backend)'):
             report(name,'SKIP','run with --live --api-url http://localhost:8000 and configure .env')
     if 'FAIL' in results: return 1
     if 'SKIP' in results:

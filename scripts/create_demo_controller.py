@@ -7,7 +7,7 @@ from supabase import create_client
 
 load_dotenv()
 url=os.environ['SUPABASE_URL']; key=os.environ['SUPABASE_SERVICE_ROLE_KEY']
-email=os.getenv('CONTROLLER_EMAIL','controller@syncria.ai')
+email=os.environ['CONTROLLER_EMAIL']
 client=create_client(url,key)
 page=1
 while True:
@@ -16,7 +16,7 @@ while True:
         print('Controller already exists; password was not changed.')
         break
     if len(users)<100:
-        client.auth.admin.create_user({'email':email,'password':'syncria123','email_confirm':True})
+        client.auth.admin.create_user({'email':email,'password':os.environ['CONTROLLER_PASSWORD'],'email_confirm':True})
         print('Demo controller created with confirmed email.')
         break
     page+=1

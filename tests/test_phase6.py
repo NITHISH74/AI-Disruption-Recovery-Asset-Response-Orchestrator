@@ -70,7 +70,7 @@ def test_grouping_counts_and_whole_group_capacity():
 def test_voice_intent_reads_current_booking_and_logs(tmp_path,monkeypatch):
     store,client=context(tmp_path,monkeypatch)
     id=client.post('/api/incidents',json={'event':{'type':'storm'}}).json()['incident_id']
-    token=client.post('/api/login',json={'email':'controller@syncria.ai','password':'syncria123'}).json()['token']
+    token=client.post('/api/login',json={'email':'controller@syncria.ai','password':'test-secret'}).json()['token']
     result=client.post('/api/incidents/'+id+'/decision',headers={'Authorization':'Bearer '+token},json={'action':'approve','option_id':'B'}).json()
     note=result['notifications'][0]
     booking=next(b for b in store.network_data()[1] if b['booking_id']==note['booking_id'])

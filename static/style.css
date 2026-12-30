@@ -6,3 +6,30 @@
 .watch-banner{margin:12px 0;padding:14px 18px;border:1px solid #b78437;border-radius:10px;color:#f2c77b;background:#2a2115;font-size:13px;line-height:1.5}
 
 @media print { body *{visibility:hidden!important} #audit,#audit *{visibility:visible!important} #audit{display:block!important;position:absolute;inset:0;background:white;color:black} #audit .panel{background:white;color:black;border:0} #audit details{display:block} #print-report{display:none!important} }
+
+.schedule-pagination{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 20px;color:#91a1b4;font-size:11px}.schedule-pagination button:disabled{opacity:.45;cursor:not-allowed}
+
+.recovery-rules{margin:1rem 0;font-size:.875rem}
+.recovery-rules summary,.plan summary{cursor:pointer}
+.recovery-rules label,#what-if-form label{display:inline-flex;align-items:center;gap:.45rem;margin:.4rem .8rem .4rem 0}
+.recovery-rules input[type=number],#what-if-form input{max-width:8rem}
+.recovery-rules input[type=checkbox]{width:auto}
+.plan details,#what-if-result{overflow-wrap:anywhere;line-height:1.55}
+#approve:disabled,#reject:disabled{opacity:.5;cursor:not-allowed}
+
+#agent-brief{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:1.4rem;padding:1.1rem 0;margin-bottom:1rem;border-block:1px solid #8295aa47;font-size:.9rem;line-height:1.5}
+#agent-brief p{margin:.35rem 0}
+
+.field-tool{margin:12px 0;font-size:.9rem}
+.field-tool summary{cursor:pointer;font-weight:600;padding:.7rem 0}
+.field-tool label{display:inline-flex;align-items:center;gap:.4rem;flex-wrap:wrap;margin:6px 8px 6px 0}
+.field-tool input{max-width:8rem}
+.field-tool output{display:block;margin:10px 0}
+.field-tool output[data-level=High]{color:#c75121;font-weight:700}
+.field-tool canvas{max-width:100%;border-radius:12px;margin-top:12px}
+#journey{margin:1rem 0;overflow-wrap:anywhere}
+#journey button,#journey select{margin:5px 4px 5px 0;max-width:100%;white-space:normal;height:auto}
+#journey input,#journey label{display:block;width:100%;margin:.5rem 0}
+#journey button{min-height:42px}
+#alternatives{display:grid;gap:4px}
+main.kiosk{width:min(92vw,460px);margin:5vh auto;padding:20px;line-height:1.55;overflow-wrap:anywhere}

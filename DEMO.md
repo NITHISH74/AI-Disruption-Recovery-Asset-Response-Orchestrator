@@ -4,7 +4,7 @@
 
 - Complete the setup and run `python scripts/pre_demo_check.py --live --api-url http://localhost:8000`. Exit 0 means every check passed; exit 1 means a failure and exit 2 means something was skipped. Use free-tier keys only. Open `/health` and DevTools Console. If the tunnel or LLM is unavailable, use the laptop URL and template text; core impact, planning and execution do not require an LLM.
 - Use a fresh, isolated synthetic demo dataset with available seats. Execution changes bookings and inventory; rerunning the seed does not restore previously executed states. Rehearse self-rebooking and identify a passenger with an available later service. Do not use real passenger data.
-- The dashboard is protected **before** disruption injection: sign in on the opening screen as `controller@syncria.ai` / `syncria123` before starting the clock. This is a demo account, not production security. Keep the session active throughout.
+- The dashboard is protected **before** disruption injection: sign in on the opening screen with your configured controller credentials before starting the clock. This is a demo account, not production security. Keep the session active throughout.
 
 ## The five minutes
 

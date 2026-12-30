@@ -1,0 +1,15 @@
+**
+!Dockerfile
+!requirements.lock
+!app/
+!app/*.py
+!static/
+!static/*.js
+!static/*.html
+!static/*.css
+!scripts/
+!scripts/install_perception.py
+!scripts/perception.json
+!scripts/check_release.py
+!LICENSE
+static/config.js

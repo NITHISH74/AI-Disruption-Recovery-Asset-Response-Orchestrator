@@ -15,7 +15,7 @@ def setup(tmp_path,monkeypatch):
     store=SQLiteStore(); v,b,c=store.network_data()
     for key,value in [('store',store),('vehicles',v),('passengers',b),('crew',c)]: monkeypatch.setattr(main,key,value)
     client=TestClient(main.app)
-    token=client.post('/api/login',json={'email':'controller@syncria.ai','password':'syncria123'}).json()['token']
+    token=client.post('/api/login',json={'email':'controller@syncria.ai','password':'test-secret'}).json()['token']
     return client,store,{'Authorization':'Bearer '+token}
 
 def test_replan_same_thread_preserves_versions_and_pause(setup):

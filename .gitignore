@@ -8,6 +8,8 @@ __pycache__/
 !.env.example
 
 .cache/
-
+.agents/
 dist/
 node_modules/
+
+/rust/target/
