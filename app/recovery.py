@@ -5,6 +5,7 @@ A proposal reserves capacity in its own simulation only.
 """
 import os
 from collections import Counter, defaultdict
+from .itineraries import fill_connections, protect_segments
 from .native_seats import NativeSeats, SeatAllocator, measure_option
 
 try:
@@ -32,6 +33,13 @@ def verify_manifest(option, changes):
         return  # Historical execution format
     expected = {bid:g['vehicle_id'] for g in option['groups'] for bid in g['booking_ids']}
     actual = {c['booking_id']:c['to_vehicle'] for c in changes}
+    expected_paths = {bid:g['leg_ids'] for g in option['groups'] if g.get('leg_ids') for bid in g['booking_ids']}
+    for g in option['groups']:
+        if g.get('previous_legs'):
+            i,old=g['segment_index'],g['previous_legs']
+            expected_paths[g['booking_ids'][0]]=old[:i]+g.get('leg_ids',[g['vehicle_id']])+old[i+1:]
+    if expected_paths != {c['booking_id']:c['leg_ids'] for c in changes if c.get('leg_ids')}:
+        raise PlanConflict('Itinerary changed. Generate fresh options.')
     if not option['approvable'] or len(changes)!=len(expected) or actual!=expected:
         raise PlanConflict('Inventory changed. Generate fresh options.')
 
@@ -115,7 +123,7 @@ class Inventory:
 
     def allocate(self, ordered, canceled, delays, fastest):
         """Priority-first assignment. Keep a cursor per source and mode as seats fill."""
-        if self.native_seats:
+        if self.native_seats and not any(v['mode']=='bus' for v in self.services.values()):
             return self.native.allocate(ordered,canceled,delays,fastest)
         seats = {}
         cursors = {}
@@ -127,7 +135,7 @@ class Inventory:
             v = self.services[key]
             modes = [v['mode']]
             if self.rules.allow_cross_mode:
-                modes.append('train' if v['mode']=='flight' else 'flight')
+                modes.extend(m for m in ('flight','train','bus') if m!=v['mode'])
             pools[key] = []
             for mode in modes:
                 route = (v['origin'],v['destination'],mode)
@@ -156,8 +164,7 @@ class Inventory:
                 continue
             connection = b.get('connecting_vehicle_id')
             target = candidates[0]
-            if len(candidates)>1:
-                other = candidates[1]
+            for other in candidates[1:]:
                 # Same mode wins ties. Prioritize protecting an onward connection.
                 prefer_other = fastest and self.arr[other]<self.arr[target]
                 if connection:
@@ -281,6 +288,7 @@ def simulate(inv, impact, event, ordered, code, cancel_ids, fastest=False):
         else:
             delays[key] = max(0,end-inv.dep[key]) if end is not None else event['duration_h']*3600
     manifest = inv.allocate(ordered,canceled,delays,fastest) if canceled else {}
+    paths = fill_connections(inv, ordered, canceled, delays, manifest, fastest) if canceled else {}
     assigned = {bid:key for key,members in manifest.items() for bid in members}
     groups = []
     for key,members in sorted(manifest.items()):
@@ -288,8 +296,18 @@ def simulate(inv, impact, event, ordered, code, cancel_ids, fastest=False):
         groups.append(dict(vehicle_id=key,booking_ids=members,size=len(members),
             destination=v['destination'],origin=v['origin'],mode=v['mode'],
             departure=v['departure'],arrival=v.get('arrival'),seats_left=v['available_seats']-len(members)))
+    by_path = defaultdict(list)
+    for bid,path in paths.items():
+        by_path[tuple(path)].append(bid)
+        assigned[bid] = path[-1]
+    for path,members in sorted(by_path.items()):
+        first,last = inv.services[path[0]],inv.services[path[-1]]
+        groups.append(dict(vehicle_id=first['id'], leg_ids=list(path), booking_ids=members,
+                           size=len(members), destination=last['destination'], origin=first['origin'],
+                           mode=first['mode'], departure=first['departure'], arrival=last['arrival']))
     inbound = impact.get('inbound_links', [])
-    metrics = inv.native.metrics(ordered, assigned, canceled, delays, inbound) if inv.native_options else None
+    rates=event.get('policy',{})
+    metrics = inv.native.metrics(ordered, assigned, canceled, delays, inbound) if inv.native_options and not paths and not rates else None
     if metrics is not None:
         (counts, mode_changes, missed, priority_missed, priority_unassigned,
          priority_seated, hours, weighted, compensation) = metrics
@@ -305,10 +323,11 @@ def simulate(inv, impact, event, ordered, code, cancel_ids, fastest=False):
                 counts[source]+=1
                 target = assigned.get(b['booking_id'])
                 fare = float(b.get('fare',200))
-                compensation += fare*(.1 if target else 1)
+                compensation += fare*(rates.get('compensation_fraction',.1) if target else 1)
                 if target:
                     priority_seated += priority
-                    mode_changes += inv.services[source]['mode']!=inv.services[target]['mode']
+                    leg_modes = [inv.services[key]['mode'] for key in [source,*paths.get(b['booking_id'],[target])]]
+                    mode_changes += sum(a != b for a,b in zip(leg_modes,leg_modes[1:]))
                 else:
                     priority_unassigned += priority
             arrival = inv.arr[target]+delays.get(target,0) if target else None
@@ -324,14 +343,14 @@ def simulate(inv, impact, event, ordered, code, cancel_ids, fastest=False):
                 missed += 1
     unassigned = sum(counts.values())-len(assigned)
     violations = [k for k,d in delays.items() if k in inv.margins and d>inv.margins[k]]
-    unknown = sorted((set(delays)|set(manifest))-inv.margins.keys())
-    costs = dict(compensation=round(compensation),rebooking_ops=25*len(assigned),
-        delay_exposure=round(hours*15),ground_transfer=mode_changes*20,
-        connection_support=missed*75,service_operations=round(sum(
-            (180 if inv.services[k]['mode']=='flight' else 60)*d/3600 for k,d in delays.items())),
-        rerouting=round(sum(350 if inv.services[k]['mode']=='flight' else 150 for k in delays)) if stage else 0)
+    unknown = sorted((set(delays)|set(manifest)|{leg for path in paths.values() for leg in path})-inv.margins.keys())
+    costs = dict(compensation=round(compensation),rebooking_ops=round(rates.get('rebooking_fee',25)*(len(assigned)+sum(len(p)-1 for p in paths.values()))),
+        delay_exposure=round(hours*rates.get('cost_per_passenger_hour',15)),ground_transfer=round(mode_changes*rates.get('transfer_fee',20)),
+        connection_support=round(missed*rates.get('missed_connection_fee',75)),service_operations=round(sum(
+            (rates.get('flight_hour',180) if inv.services[k]['mode']=='flight' else rates.get('surface_hour',60))*d/3600 for k,d in delays.items())),
+        rerouting=round(sum(rates.get('flight_reroute',350) if inv.services[k]['mode']=='flight' else rates.get('surface_reroute',150) for k in delays)) if stage else 0)
     actions = [f'Cancel {k} ({counts[k]} bookings)' for k in cancel_ids]
-    actions += [f"Rebook {g['size']} travelers on {g['vehicle_id']}" for g in groups]
+    actions += [f"Rebook {g['size']} travelers on {' then '.join(g.get('leg_ids',[g['vehicle_id']]))}" for g in groups]
     if unassigned: actions.append(f'{unassigned} travelers need an alternative')
     for k,d in delays.items():
         if canceled: continue  # retained services are listed in delay_minutes
@@ -345,6 +364,9 @@ def simulate(inv, impact, event, ordered, code, cancel_ids, fastest=False):
         name,subtitle = ('Fastest transfers','EARLIEST ARRIVAL') if fastest else ('Cancel + rebook mix','PROTECT CONNECTIONS')
         why = f"Cancel {len(canceled)} services and move {len(assigned)} bookings, including {priority_seated} priority travelers."
     blockers=[]
+    groups=protect_segments(groups,ordered,inv,canceled,delays,blockers)
+    if event.get('service_status')=='canceled' and set(ids)-canceled:
+        blockers.append('Feed reports cancellation. All canceled services require replacement seats.')
     if not ids and not event.get("replanning"): blockers.append('No active services affected')
     if inv.unknown_arrival.intersection(set(manifest)|set(delays)):
         blockers.append('Arrival time missing or invalid. Verify timetable before execution.')
@@ -360,7 +382,7 @@ def simulate(inv, impact, event, ordered, code, cancel_ids, fastest=False):
         binding_duty_violation=bool(set(violations).intersection(impact.get('binding_duty_ids',[]))),
         crew_safe=not violations and not (inv.rules.strict_crew and unknown),
         rules_compliant=True,blockers=blockers,cost_breakdown=costs,
-        tight_inventory=any(g['seats_left']==0 for g in groups))
+        tight_inventory=any(g.get('seats_left')==0 for g in groups))
     return cost_options([option])[0]
 
 

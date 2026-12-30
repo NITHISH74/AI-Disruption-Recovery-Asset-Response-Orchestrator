@@ -11,6 +11,8 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, ValidationError
+from . import telephone, email_delivery
+from urllib.parse import urlencode
 from .release import validate_startup, postgres_ready
 from .engine import compute_cascade, generate_options
 from .store import make_store
@@ -24,8 +26,12 @@ from .access import SessionTokens, verified_user, is_controller, staff_permitted
 from . import monitoring
 from .notifications import greeting_templates
 from .health_events import HealthEvent, disruption
+from .telemetry import EquipmentTelemetry, ServiceTelemetry, service_disruption
 from .operations import ExecutionAgent, NotificationAgent, triage
 from .incident_memory import MemoryAgent
+from .itineraries import project_segments
+from .operator_rules import configure
+from . import integrations, delivery, field
 from .finance import savings_estimate, regulatory_exposure
 from .agents import detector_agent, impact_agent, planner_agent, TOOL_REGISTRY
 from .controller_tools import crew_monitor, handover_template
@@ -39,6 +45,13 @@ PRODUCTION=os.getenv('APP_ENV')=='production'
 lock = threading.RLock()
 @asynccontextmanager
 async def lifespan(app):
+    if PRODUCTION:
+        from .operator_rules import load_policy
+        load_policy()
+        if not all(email_delivery.smtp_setting(k) for k in ('HOST','USER','PASSWORD')):
+            raise RuntimeError('Production requires an authenticated SMTP relay')
+        if not (os.getenv('SYNCRIA_TICKET_URL','').startswith('https://') and os.getenv('SYNCRIA_TICKET_TOKEN')):
+            raise RuntimeError('Production requires a ticket gateway')
     stopped=threading.Event()
     if os.getenv('ENABLE_FORECAST','1')=='1':
         def loop():
@@ -51,6 +64,13 @@ async def lifespan(app):
             try: recover_pending()
             except Exception: logging.exception('Incident maintenance failed')
             stopped.wait(30)
+    def alerts():
+        while not stopped.is_set():
+            try: delivery.drain(store,trusted_email)
+            except Exception: logging.exception('Alert delivery failed')
+            stopped.wait(5)
+    if delivery.channels():
+        threading.Thread(target=alerts,daemon=True,name='notification-delivery').start()
     worker=threading.Thread(target=maintenance,daemon=True)
     worker.start()
     yield
@@ -99,7 +119,14 @@ def impact_step(state):
     event=state['event']
     log(state, 'impact', 'start', 'Mapping the disruption across the network')
     current_vehicles,current_bookings,current_crew=store.network_data()
+    if policy:=event.get('policy'):
+        limit=policy['crew_duty_limit_hours']
+        current_crew=[dict(c,duty_limit_hours=min(c.get('duty_limit_hours',limit),limit),
+                           remaining_hours=min(c.get('remaining_hours',0),limit)) for c in current_crew]
     impact=TOOL_REGISTRY['compute_cascade'](current_vehicles, TOOL_REGISTRY['get_bookings'](current_bookings), TOOL_REGISTRY['get_crew'](current_crew), event)
+    if any(b.get('leg_ids') for b in current_bookings):
+        projected=list(project_segments(current_bookings,impact['affected_vehicles']))
+        impact=TOOL_REGISTRY['compute_cascade'](current_vehicles,projected,current_crew,event)
     ground={'affected_vehicles':impact['affected_vehicles'],'pax_at_risk':impact['pax_count'],
             'missed_connections':TOOL_REGISTRY['get_connections'](impact),
             'crew_risks':[r['vehicle'] for r in impact['crew_risks']],
@@ -125,12 +152,13 @@ def planning_step(state, feedback=''):
     log(state,'planner','compensation','Illustrative EU-style exposure (not legal advice): '+', '.join(f"{o['option_id']} €{o['regulatory_exposure']['total_eur']:,}" for o in state['options']))
     mix=state['options'][1]
     log(state,'planner','grouping',f"Compared {mix['search_count']} cancellation and route combinations. Plan B uses {len(mix['groups'])} replacement services.")
-    state['triage']=triage(state['event'],state['impact'])
+    state['crowd_density']=store.get_crowd_density(state['id'])
+    state['triage']=triage(state['event'],state['impact'],state['crowd_density'])
     history,state['memory']=MemoryAgent().recall(store,state['event']['type'])
-    log(state,'memory','recall',f"Local outcomes {len(history)}. Graphify {state['memory']['graphify']}.")
+    log(state,'memory','recall',f"Memory source={state['memory']['source']} graphify={state['memory']['graphify']} outcomes={len(history)}.")
     try:
-        messages=apply_learning(state['options'],history)
-        if not messages: log(state,'planner','learning','Learning: fewer than three prior comparable outcomes; base confidence retained')
+        messages=apply_learning(state['options'],history,minimum=1 if state['memory']['source']=='graphify' else 3)
+        if not messages: log(state,'planner','learning','Learning: insufficient comparable outcomes; base confidence retained')
         for message in messages: log(state,'planner','learning','Learning: '+message)
     except Exception:
         log(state,'planner','learning','Historical learning unavailable; base confidence retained')
@@ -191,6 +219,7 @@ def detect_step(state):
 
 def execute_step(state):
     log(state,'executor','start','Applying the approved plan atomically')
+    state['crowd_density']=store.get_crowd_density(state['id'])
     option,result=ExecutionAgent().run(state,store)
     record_execution(state,option,result)
 
@@ -203,6 +232,9 @@ def record_execution(state,option,result):
         log(state,'triage','dispatch',f"Order {order['id']} for {order.get('team','maintenance')}. Estimated window {order['eta']}.")
     state['savings']={**savings_estimate(state['impact']['pax_count'],state['event']['duration_h'],result.get('revised_cost_usd',option['cost_usd'])),'at':now(),'plan_version':state.get('plan_version',1),'option_id':option['option_id']}
     estimate=state['savings']
+    if policy:=state['event'].get('policy'):
+        estimate['baseline_usd']=round(policy['manual_baseline_per_passenger']*state['impact']['pax_count'])
+        estimate['savings_usd']=estimate['baseline_usd']-estimate['plan_cost_usd']
     log(state,'executor','savings',f"Estimated savings: manual baseline ${estimate['baseline_usd']:,} vs plan ${estimate['plan_cost_usd']:,} → ${estimate['savings_usd']:,} (not actual)")
     n=sum(bool(c['to_vehicle']) for c in result['changes']); rail=sum(c['mode']=='train' for c in result['changes'])
     tiers={b['booking_id']:b.get('tier','regular') for b in state.get('affected_bookings',[])}
@@ -215,8 +247,11 @@ def notify_step(state):
     log(state,'communicator','start','Preparing personalized traveler updates')
     counts=NotificationAgent().run(state,store)
     state['notification_summary']=dict(counts)
+    delivery.schedule(store,state)
     state.setdefault('memory',{})['write']=MemoryAgent().remember(state)
+    log(state,'memory','remember',f"Outcome write graphify={state['memory']['write']}.")
     log(state,'communicator','complete',f"{sum(counts.values())} notifications ready ("+' · '.join(f"{k} {counts[k]}" for k in ('en','hi','ta','es'))+')')
+    state['crowd_density']=store.get_crowd_density(state['id'])
     state['status']='done'; save(state)
 
 def expired(state):
@@ -245,6 +280,12 @@ def recover_pending():
                         save(state)
                         retire_checkpoint(incident)
                         log(state,'conductor','expired','Analysis interrupted. Fresh review required.')
+                elif (state['status']=='awaiting_approval' and state.get('ticketing_version') is not None
+                      and state['ticketing_version']==state.get('plan_version')):
+                    state['status']='manual_review'
+                    log(state,'executor','conflict','Interrupted ticketing. Reconcile external reservations before retrying.')
+                    save(state)
+                    retire_checkpoint(incident)
                 elif state['status']=='awaiting_approval' and expired(state):
                     if store.expire(state):
                         retire_checkpoint(incident)
@@ -408,7 +449,7 @@ async def protect_dashboard(request: Request, call_next):
     path=request.url.path.rstrip('/')
     start=time.monotonic()
     request_id=uuid.uuid4().hex
-    protected=(path in ('/api/metrics','/api/schedule','/api/replan','/api/watches','/api/roi','/api/crew','/api/handover') or path.startswith('/api/work_orders') or path.startswith('/api/incidents'))
+    protected=(path.startswith('/api/field/') or path in ('/api/metrics','/api/schedule','/api/replan','/api/watches','/api/roi','/api/crew','/api/handover') or path.startswith('/api/work_orders') or path.startswith('/api/incidents'))
     if path.count('/')==4 and path.endswith(('/passengers','/voice','/alternatives')):
         protected=False  # Endpoints enforce booking scope or a controller session.
     # A same-origin browser uses the HttpOnly cookie. Keep explicit bearer
@@ -574,9 +615,9 @@ def create(data: IncidentRequest, background_tasks: BackgroundTasks):
     if PRODUCTION:
         if event.get('source') not in ('controller','operations') or not event.get('asset_id'):
             raise HTTPException(422,'Provide an operational source and an asset ID')
-        if set(event)-{'source','type','duration_h','asset_id','constraints'}:
+        if set(event)-{'source','type','duration_h','asset_id','constraints','physical_asset_id'}:
             raise HTTPException(422,'Unsupported operational event fields')
-    if 'health' in event or event.get('source')=='asset_health':
+    if {'health','telemetry','service_status'}.intersection(event) or event.get('source') in ('asset_health','service_telemetry'):
         raise HTTPException(400,'Submit alarms through the asset-health endpoint')
     return launch_incident(event,background_tasks,'INC-'+uuid.uuid4().hex[:16].upper())
 
@@ -605,17 +646,90 @@ def asset_health(report: HealthEvent, request: Request, background_tasks: Backgr
         return launch_incident(event,background_tasks,key)
 
 
+def ingest_feed(feed, report, request, background_tasks):
+    secret=os.getenv(f'SYNCRIA_{feed.upper()}_FEED_TOKEN','')
+    if len(secret)<32:
+        raise HTTPException(404,'Feed disabled')
+    authorization=request.headers.get('authorization','')
+    if not secrets.compare_digest(authorization.encode(),('Bearer '+secret).encode()):
+        raise HTTPException(401,'Invalid feed credential')
+    key='INC-'+uuid.uuid5(uuid.NAMESPACE_URL,'syncria:telemetry:'+feed+':'+report.event_id).hex[:16].upper()
+    try:
+        report=integrations.mapped(feed,report)
+    except ValueError as exc:
+        raise HTTPException(422,str(exc))
+    payload={'feed':feed,**report.model_dump(mode='json')}
+    payload['observed_at']=report.observed_at.astimezone(timezone.utc).isoformat(timespec='microseconds')
+    with incident_guard(key):
+        existing=store.get(key)
+        if existing:
+            if existing['event'].get('telemetry')!=payload:
+                raise HTTPException(409,'Event ID already used for a different report')
+            return {'incident_id':key,'duplicate':True}
+        age=(datetime.now(timezone.utc)-report.observed_at).total_seconds()
+        if not -60<=age<=900:
+            raise HTTPException(422,'Observation timestamp outside accepted window')
+        vehicles=store.vehicle_data() if store.name=='supabase' else store.network_data()[0]
+        if PRODUCTION:
+            current=datetime.now(timezone.utc)
+            vehicles=[v for v in vehicles if datetime.fromisoformat(v['departure'].replace('Z','+00:00'))>current]
+        try:
+            if feed=='equipment':
+                if store.name=='supabase' and not store.client.table('assets').select('id').eq('id',report.asset_id).limit(1).execute().data:
+                    raise ValueError('Register the maintenance asset before reporting an alarm')
+                alarm=HealthEvent.model_validate(report.model_dump(exclude={'observed_at'}))
+                event=disruption(alarm,vehicles)
+            else:
+                event=service_disruption(report,feed,vehicles)
+                if report.inventory:
+                    event['window_start']=report.inventory.departure.isoformat()
+            if not integrations.advance(store,feed,report,payload['observed_at']):
+                return {'ignored':'stale observation'}
+        except ValueError as exc:
+            raise HTTPException(422,str(exc))
+        return launch_incident({**event,'telemetry':payload},background_tasks,key)
+
+
+@app.post('/api/telemetry/flight',status_code=202)
+def flight_feed(report: ServiceTelemetry, request: Request, background_tasks: BackgroundTasks):
+    return ingest_feed('flight',report,request,background_tasks)
+
+
+@app.post('/api/telemetry/train',status_code=202)
+def train_feed(report: ServiceTelemetry, request: Request, background_tasks: BackgroundTasks):
+    return ingest_feed('train',report,request,background_tasks)
+
+
+@app.post('/api/telemetry/equipment',status_code=202)
+def equipment_feed(report: EquipmentTelemetry, request: Request, background_tasks: BackgroundTasks):
+    return ingest_feed('equipment',report,request,background_tasks)
+
+
 def launch_incident(event,background_tasks,key):
     kind = event.get('type')
     if 'asset_id' in event and (not isinstance(event['asset_id'],str) or not 1<=len(event['asset_id'])<=80):
         raise HTTPException(422,'Invalid asset ID')
     if kind not in ('storm','signal','engine','crew_noshow'): raise HTTPException(400, 'Unknown event type')
+    physical=event.get('physical_asset_id')
+    if physical is not None:
+        if kind!='crew_noshow' or not isinstance(physical,str) or not 1<=len(physical)<=80:
+            raise HTTPException(422,'Invalid physical asset for staffing incident')
+        if store.name=='supabase':
+            known=store.client.table('assets').select('id').eq('id',physical).limit(1).execute().data
+        else:
+            known=any(v.get('asset_id')==physical for v in store.network_data()[0])
+        if not known:
+            raise HTTPException(422,'Unknown maintenance asset')
     defaults = {'storm':('RW-17R',2), 'signal':('S-12',3), 'engine':('AK-204',4), 'crew_noshow':('AK-207',1.5)}
     try:
         event['constraints']=Rules.model_validate(event.get('constraints',{})).model_dump()
     except ValidationError as exc:
         raise HTTPException(422,'Invalid recovery constraint: '+str(exc.errors()[0]['loc'][0] if exc.errors()[0]['loc'] else 'constraints'))
     event.setdefault('asset_id', defaults[kind][0]); event.setdefault('duration_h', defaults[kind][1]); event.setdefault('source','chaos_console')
+    try:
+        configure(event)
+    except (ValueError,OSError):
+        raise HTTPException(503,'Valid operator rules required')
     if type(event['duration_h']) not in (int,float) or not 0 < event['duration_h'] <= 24*365: raise HTTPException(400, 'Invalid duration')
     event['severity'] = 'medium' if kind == 'crew_noshow' else 'high'
     # Chaos events replay the seeded 06:00 UTC morning cohort, independent of wall clock.
@@ -633,6 +747,8 @@ def launch_incident(event,background_tasks,key):
         event['severity']='high' if event['health']['severity']=='critical' else 'medium'
         if not PRODUCTION:
             simulation_start=datetime.fromisoformat(event['window_start'])
+    if event.get('service_status'):
+        simulation_start=datetime.fromisoformat(event['window_start'])
     event['window_start'] = simulation_start.isoformat()
     event['expected_end'] = (simulation_start+timedelta(hours=event['duration_h'])).isoformat()
     if PRODUCTION and kind in ('storm','signal'):
@@ -644,7 +760,7 @@ def launch_incident(event,background_tasks,key):
     state = {'id':key, 'event':event, 'created_at':now(), 'status':'active', 'logs':[], 'notifications':[], 'work_orders':[], 'executed':[]}
     store.create(state)
     log(state, 'detector', 'start', 'Incoming disruption signal received')
-    log(state, 'detector', 'complete', f"{kind.replace('_',' ').title()} detected on {event['asset_id']} · {event['severity'].upper()} · estimated recovery {event['expected_end']}")
+    log(state, 'detector', 'complete', f"{event.get('service_status',kind.replace('_',' ')).title()} detected on {event['asset_id']} · {event['severity'].upper()} · estimated recovery {event['expected_end']}")
     save(state)
     if store.name == 'supabase': background_tasks.add_task(run_pipeline, state)
     elif os.getenv('ENABLE_LEGACY_FLOW') == '1': plan(state)
@@ -691,7 +807,7 @@ def graph_decision(id, data, authorization):
             result=graph.invoke(Command(resume=decision),config=config)
             if result.get('status')=='done': retire_checkpoint(id)
         except PlanConflict as exc:
-            state['status']='expired'
+            state['status']='manual_review' if isinstance(exc,integrations.TicketConflict) else 'expired'
             log(state,'executor','conflict',str(exc))
             save(state)
             retire_checkpoint(id)
@@ -708,6 +824,9 @@ def fresh_review(id: str):
         state=load(id)
         if state['status']!='expired':
             raise HTTPException(409,'Only expired plans need fresh review')
+        configure(state['event'])
+        event=state['event']
+        event['expected_end']=(datetime.fromisoformat(event['window_start'])+timedelta(hours=event['duration_h'])).isoformat()
         state.update(decision=None,reject_count=0,restore=False)
         start_graph(state)
         return load(id)
@@ -751,7 +870,8 @@ def decide(id: str, data: Decision, authorization: str = Header(default='')):
         log(state,'triage','start','Assessing asset repair requirements')
         state['work_orders'].append({'id':'WO-'+id[-6:], 'asset':state['event']['asset_id'], 'diagnosis':f"Inspect and restore asset following {cause}", 'priority':'High', 'eta':f"{state['event']['duration_h']}h", 'status':'Open'})
         log(state,'triage','complete','Work order created for asset inspection')
-        state['status']='done'; save(state); return state
+        state['crowd_density']=store.get_crowd_density(state['id'])
+    state['status']='done'; save(state); return state
 @app.post('/api/replan')
 def replan_without_incident():
     import logging
@@ -931,10 +1051,14 @@ def what_if(id: str, data: WhatIfRequest):
         start=datetime.fromisoformat(event['window_start'].replace('Z','+00:00'))
         event['expected_end']=(start+timedelta(hours=data.delay_hours)).isoformat()
     impact=compute_cascade(vs,bs,cs,event)
+    if any(b.get('leg_ids') for b in bs):
+        impact=compute_cascade(vs,list(project_segments(bs,impact['affected_vehicles'])),cs,event)
     if data.action=='cancel' and data.vehicle_id not in impact['affected_vehicles']:
         raise HTTPException(400,'Choose an affected service')
     options=generate_options(impact,event,vs,data.vehicle_id if data.action=='cancel' else '')
-    try: apply_learning(options,store.outcomes(event['type']))
+    try:
+        history,source=MemoryAgent().recall(store,event['type'])
+        apply_learning(options,history,minimum=1 if source['source']=='graphify' else 3)
     except Exception: pass
     compare(options)
     baseline={o['option_id']:o for o in state.get('options',[])}
@@ -950,6 +1074,46 @@ def what_if(id: str, data: WhatIfRequest):
             'selected_option':{'cancel':'B','delay':'A'}.get(data.action,best or 'A'),
             'impact':{k:v for k,v in impact.items() if k!='_bookings'},'options':options,
             'disclaimer':'Projection only: no database writes, execution, notifications, or reservations.'}
+
+class CrowdReading(BaseModel):
+    incident_id: str
+    zone: str = Field(min_length=1,max_length=40)
+    count: int = Field(ge=0,le=10000)
+    percent: int = Field(ge=0,le=1000000)
+    status: str = Field(pattern=r'^(Sampling|Below threshold|Busy|High)$')
+    timestamp: datetime
+
+
+@app.post('/api/crowd')
+def report_crowd(reading: CrowdReading, request: Request):
+    authorize(request.headers.get('authorization') or 'Bearer '+request.cookies.get('syncria_session',''))
+    if os.getenv('CROWD_DENSITY_ENABLED','0')!='1':
+        raise HTTPException(404,'Crowd reporting disabled')
+    if reading.timestamp.tzinfo is None or abs((datetime.now(timezone.utc)-reading.timestamp).total_seconds())>120:
+        raise HTTPException(422,'Send a current timestamp with timezone')
+    zones={z.name:z for z in field.zones()}
+    if zones:
+        zone=zones.get(reading.zone)
+        if not zone:
+            raise HTTPException(422,'Unregistered camera zone')
+        reading.percent=round(reading.count*100/zone.capacity)
+        reading.status='High' if reading.count>=zone.capacity else 'Busy' if reading.count>=zone.capacity*.75 else 'Below threshold'
+    with incident_guard(reading.incident_id):
+        load(reading.incident_id)
+        previous=store.get_crowd_density(reading.incident_id)
+        if previous and datetime.fromisoformat(previous['timestamp'])>reading.timestamp:
+            raise HTTPException(409,'Newer crowd reading already available')
+        density=reading.model_dump(mode='json')
+        store.save_crowd_density(reading.incident_id,density)
+    return density
+
+
+@app.get('/api/crowd/{incident_id}')
+def read_crowd(incident_id: str, request: Request):
+    authorize(request.headers.get('authorization') or 'Bearer '+request.cookies.get('syncria_session',''))
+    load(incident_id)
+    return {'density':store.get_crowd_density(incident_id)}
+
 
 class PassengerQuestion(BaseModel):
     language: str | None = Field(default=None,pattern="^(en|hi|ta|es)$")
@@ -969,16 +1133,27 @@ def voice_assistant(request: Request, id: str, data: PassengerQuestion):
         if not booking: raise HTTPException(404,'Booking not found')
         vehicle=next((v for v in vs if v['id']==booking['vehicle_id']),{})
         lang=data.language or note.get('language','en'); intent,reply=passenger_answer(data.text,lang,booking,vehicle,state['event'])
+        if intent=='where' and booking.get('leg_ids'):
+            schedule={v['id']:v for v in vs}
+            labels={'en':'Itinerary','hi':'यात्रा मार्ग','ta':'பயண வழி','es':'Itinerario'}
+            reply=labels.get(lang,labels['en'])+' · '+' → '.join(
+                f"{key} ({schedule[key]['departure']})" for key in booking['leg_ids'] if key in schedule)
     # Unstructured general answers are not verifiable; keep the safe template.
     with incident_guard(id):
         state=load(id)
-        log(state,'communicator','passenger_assistant',f'Passenger assistant answered {intent} intent ({lang})')
+        entry=f'Passenger assistant answered {intent} intent ({lang})'
+        if os.getenv('VOICE_LOG_CONTENT')=='1':
+            entry+=f' | Question {data.text.strip()} | Answer {reply}'
+        log(state,'communicator','passenger_assistant',entry)
         save(state)
     return {'intent':intent,'answer':reply,'language':lang}
 
 @app.get('/api/incidents/{id}/alternatives')
 def alternatives(request: Request, id: str, passenger_id: str, booking_id: str):
     booking_access(request,id,passenger_id,booking_id)
+    return booking_alternatives(id,passenger_id,booking_id)
+
+def booking_alternatives(id, passenger_id, booking_id):
     state=load(id)
     note=next((n for n in store.get_notifications(id) if n.get('passenger_id')==passenger_id
                and n.get('booking_id')==booking_id and n.get('plan_version',1)==state.get('plan_version',1)
@@ -989,8 +1164,128 @@ def alternatives(request: Request, id: str, passenger_id: str, booking_id: str):
     if not booking: raise HTTPException(404,'Booking not found')
     current=next((v for v in vs if v['id']==booking['vehicle_id']),None)
     if not current: raise HTTPException(404,'Service not found')
+    if booking.get('leg_ids') and booking['leg_ids']!=note.get('leg_ids'):
+        return {'alternatives':[]}
     options=[v for v in vs if v['id'] in offered and v['id']!=current['id'] and v['status']=='scheduled' and v['available_seats']>0 and (v['origin'],v['destination'])==(current['origin'],current['destination']) and v['departure']>current['departure']]
     return {'alternatives':sorted(options,key=lambda v:(v.get('arrival') or v['departure'],v['departure'],v['id']))}
+
+def current_passenger_notice(id, scope):
+    state = load(id)
+    if state['status'] != 'done':
+        raise HTTPException(409, 'Recovery is incomplete')
+    for note in store.get_notifications(id):
+        if (note.get('kind','initial') == 'initial'
+                and note.get('plan_version',1) == state.get('plan_version',1)
+                and note.get('booking_id') == scope.booking_id
+                and note.get('passenger_id') == scope.passenger_id):
+            return state, note
+    raise HTTPException(404, 'Current booking notice not found')
+
+
+@app.post('/api/incidents/{id}/telephone-code')
+def telephone_code(id: str, scope: BookingScope, request: Request):
+    authorize(request.headers.get("authorization") or "Bearer "+request.cookies.get("syncria_session",""))
+    if not os.getenv('TWILIO_AUTH_TOKEN') or not os.getenv('TWILIO_VOICE_BASE_URL'):
+        raise HTTPException(503, 'Telephone booking is not configured')
+    with incident_guard(id):
+        state, _ = current_passenger_notice(id, scope)
+        code = telephone.issue_code(store, [id,scope.passenger_id,scope.booking_id,state['plan_version']], signature)
+        return {'code': code, 'expires_in': 600}
+
+
+def trusted_email(passenger):
+    if store.name == 'supabase':
+        rows = store.client.table('passengers').select('contact').eq('id',passenger).limit(1).execute().data
+        return rows[0]['contact'] if rows else None
+    _, bookings, _ = store.network_data()
+    return next((b.get('contact') for b in bookings if b['id']==passenger and b.get('contact')),None)
+
+
+@app.post('/api/incidents/{id}/email-notice')
+def email_notice(id: str, scope: BookingScope, request: Request):
+    authorize(request.headers.get("authorization") or "Bearer "+request.cookies.get("syncria_session",""))
+    _, note = current_passenger_notice(id, scope)
+    email_delivery.send_notice(trusted_email(scope.passenger_id),note['language'])
+    log(load(id),'communicator','email','Journey update accepted by email relay')
+    return {'status':'submitted'}
+
+
+@app.post('/api/telephone/{step}')
+async def telephone_webhook(step: str, request: Request):
+    body=bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body)>8192:
+            raise HTTPException(413,'Call payload too large')
+    url=request.url.path+('?' + request.url.query if request.url.query else '')
+    data=telephone.verify(url, bytes(body), request.headers.get('X-Twilio-Signature',''))
+    return await asyncio.to_thread(handle_call,step,request.query_params.get('selection',''),data,request.query_params.get('lang','en'))
+
+
+def handle_call(step, token, data, lang='en'):
+    if lang not in telephone.LANGUAGES:
+        raise HTTPException(400,'Unsupported language')
+    sid=data['CallSid']
+    digits=telephone.selection(data,step,lang)
+    if step=='code' and digits in ('1','2','3','4'):
+        lang=list(telephone.LANGUAGES)[int(digits)-1]
+        return telephone.reply(telephone.PROMPTS[lang][0],'/api/telephone/code',12,lang)
+    prompts=telephone.PROMPTS[lang]
+    failed=prompts[4]
+    def reply(text,action=None):
+        return telephone.reply(text,action,lang=lang)
+    if step=='start':
+        text=prompts[0]
+        if lang=='en':
+            text+=' Or select a language followed by pound. English 1, Hindi 2, Tamil 3, Spanish 4.'
+        return telephone.reply(text,'/api/telephone/code',12,lang)
+    if step=='code':
+        if len(digits)!=12 or not digits.isascii() or not digits.isdecimal():
+            return reply(failed)
+        digest=signature('phone:'+digits)
+        scope=telephone.claim(store,digest,sid)
+        if scope:
+            id,passenger,booking,version=scope
+            try:
+                state,_=current_passenger_notice(id,BookingScope(passenger_id=passenger,booking_id=booking))
+                if state['plan_version']!=version:
+                    return reply(failed)
+                offers=booking_alternatives(id,passenger,booking)['alternatives'][:3]
+            except HTTPException:
+                return reply(failed)
+            if offers:
+                choices=[v['id'] for v in offers]
+                selection=telephone.signed_selection(signature,'choose:'+sid,digest,choices)
+                prompt=' '.join(prompts[1].format(i=i,id=v['id'],time=v['departure'])
+                                for i,v in enumerate(offers,1))
+                return reply(prompt,'/api/telephone/choose?'+urlencode({'selection':selection}))
+    if step in ('choose','confirm'):
+        selection=telephone.read_selection(signature,token,step+':'+sid)
+        if selection:
+            digest,choices=selection
+            if step=='choose' and digits in ('1','2','3') and int(digits)<=len(choices):
+                target=choices[int(digits)-1]
+                confirmation=telephone.signed_selection(signature,'confirm:'+sid,digest,[target])
+                return reply(prompts[2].format(id=target),
+                    '/api/telephone/confirm?'+urlencode({'selection':confirmation}))
+            if step=='confirm' and digits=='1' and len(choices)==1:
+                scope=telephone.claim(store,digest,sid,consume=True)
+                if scope:
+                    id,passenger,booking,version=scope
+                    with incident_guard(id):
+                        state=load(id)
+                        if state['status']=='done' and state['plan_version']==version:
+                            try:
+                                NotificationAgent().rebook(state,store,Rebooking(
+                                    incident_id=id,passenger_id=passenger,booking_id=booking,vehicle_id=choices[0]))
+                            except Exception:
+                                return reply(failed)
+                            state['notifications']=store.get_notifications(id)
+                            log(state,'communicator','rebook','Passenger confirmed a telephone rebooking')
+                            save(state)
+                            return reply(prompts[3])
+    return reply(failed)
+
 
 @app.get('/api/work_orders')
 def work_orders(offset:int=Query(0,ge=0),limit:int=Query(100,ge=1,le=500)):
@@ -1075,3 +1370,46 @@ async def stream(id: str, authorization: str = Header(default=''), syncria_sessi
             yield ': heartbeat\n\n'
             await asyncio.sleep(1)
     return StreamingResponse(events(), media_type='text/event-stream', headers={'Cache-Control':'no-cache','X-Accel-Buffering':'no'})
+
+
+@app.post('/api/alerts/receipt')
+def alert_receipt(data: delivery.Receipt,authorization: str=Header(default='')):
+    secret=os.getenv('SYNCRIA_RECEIPT_TOKEN','')
+    if len(secret)<32 or not secrets.compare_digest(authorization.encode(),('Bearer '+secret).encode()):
+        raise HTTPException(403,'Invalid receipt token')
+    return delivery.receipt(store,data)
+
+
+@app.post('/api/alerts/twilio/{ref}')
+async def sms_receipt(ref: str,request: Request):
+    data=telephone.verify(request.url.path,await request.body(),request.headers.get('X-Twilio-Signature',''),'MessageSid')
+    status={'delivered':'delivered','undelivered':'failed','failed':'failed'}.get(data.get('MessageStatus'))
+    if status and len(ref)==64 and all(c in '0123456789abcdef' for c in ref):
+        return await asyncio.to_thread(delivery.receipt,store,delivery.Receipt(reference=ref,status=status))
+    return {'updated':False}
+
+
+@app.post('/api/field/voice')
+def field_voice(pair: field.VoicePair):
+    try:
+        return field.record(store,pair)
+    except ValueError:
+        raise HTTPException(422,'Reference words required')
+
+
+@app.post('/api/field/crowd')
+def field_crowd(pair: field.CrowdPair):
+    return field.record(store,pair)
+
+
+@app.get('/api/field/zones')
+def camera_zones():
+    return field.zones()
+
+
+@app.get('/api/incidents/{id}/delivery')
+def delivery_summary(id: str):
+    with integrations.records(store) as q:
+        rows=q("""SELECT channel,status,count(*),sum(attempts) FROM notification_delivery_status
+                  WHERE incident=? GROUP BY channel,status ORDER BY channel,status""",id).fetchall()
+    return [dict(channel=c,status=s,passengers=n,attempts=a) for c,s,n,a in rows]

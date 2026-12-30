@@ -52,11 +52,11 @@ def priority_ranks(bookings,vehicles):
     ordered=priority_order(bookings,lookup); total=len(ordered)
     return {b['booking_id']:{'rank':i+1,'total':total,'score':priority_score(b,lookup)} for i,b in enumerate(ordered)}
 
-def apply_learning(options, outcomes):
+def apply_learning(options, outcomes, minimum=3):
     logs=[]
     for o in options:
         rows=[r for r in outcomes if r['chosen_option']==o['option_id']]
-        if len(rows)<3: continue
+        if len(rows)<minimum: continue
         successes=sum(bool(r['success']) for r in rows)
         # Empirical seating success, shrunk toward neutral for small samples.
         rate=(successes+1)/(len(rows)+2)

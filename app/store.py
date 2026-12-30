@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from functools import lru_cache
 from .recovery import instant, Inventory, Rules, PlanConflict, verify_manifest, simulate, score_options
 from .operations import work_order
+from .itineraries import project_segments
 from .notifications import confirmation
 from .engine import seed
 from .intelligence import priority_order
@@ -18,6 +19,7 @@ class SQLiteStore:
         self.path = os.getenv('SYNCRIA_DB', str(ROOT/'syncria.db'))
         with self.connect() as db:
             db.executescript('CREATE TABLE IF NOT EXISTS incidents (id TEXT PRIMARY KEY, state TEXT NOT NULL); CREATE TABLE IF NOT EXISTS agent_log (id INTEGER PRIMARY KEY AUTOINCREMENT, incident_id TEXT, agent TEXT, step TEXT, message TEXT, at TEXT); CREATE TABLE IF NOT EXISTS decisions (id INTEGER PRIMARY KEY AUTOINCREMENT, incident_id TEXT, data TEXT, at TEXT); CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, incident_id TEXT, data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS impacts (incident_id TEXT PRIMARY KEY, data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS recovery_plans (incident_id TEXT, option_id TEXT, data TEXT NOT NULL, PRIMARY KEY (incident_id, option_id));')
+            db.executescript((ROOT/'deploy/operational.sql').read_text().split('-- PostgreSQL')[0])
         self.network = seed()
         with self.connect() as db:
             db.executescript('CREATE TABLE IF NOT EXISTS domain_vehicles (id TEXT PRIMARY KEY, data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS domain_bookings (id TEXT PRIMARY KEY, data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS domain_notifications (id INTEGER PRIMARY KEY AUTOINCREMENT, incident_id TEXT NOT NULL, passenger_id TEXT NOT NULL, booking_id TEXT, data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS domain_work_orders (id TEXT PRIMARY KEY, data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS executions (incident_id TEXT PRIMARY KEY, data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS execution_versions (incident_id TEXT, plan_version INTEGER, data TEXT NOT NULL, PRIMARY KEY (incident_id,plan_version)); CREATE TABLE IF NOT EXISTS recovery_plan_versions (incident_id TEXT, plan_version INTEGER, option_id TEXT, data TEXT NOT NULL, superseded INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (incident_id,plan_version,option_id)); CREATE TABLE IF NOT EXISTS domain_assets (id TEXT PRIMARY KEY, expected_repair_end TEXT); CREATE TABLE IF NOT EXISTS incident_outcomes (incident_id TEXT, plan_version INTEGER, event_type TEXT, chosen_option TEXT, estimated_cost REAL, actual_pax_moved INTEGER, resolution_min REAL, success INTEGER, at TEXT, PRIMARY KEY (incident_id,plan_version)); CREATE TABLE IF NOT EXISTS weather_watches (id TEXT PRIMARY KEY, data TEXT NOT NULL);')
@@ -60,6 +62,15 @@ class SQLiteStore:
             row=db.execute('SELECT data FROM execution_versions WHERE incident_id=? AND plan_version=?',(incident,version)).fetchone()
             return json.loads(row['data']) if row else None
 
+    def save_crowd_density(self, incident_id, density):
+        state=self.get(incident_id)
+        state['crowd_density']=density
+        self.save(state)
+
+    def get_crowd_density(self, incident_id):
+        state=self.get(incident_id)
+        return state.get('crowd_density') if state else None
+
     def execute_plan(self, state, option):
         # The entire plan, including the idempotency marker, is one SQLite transaction.
         with self.connect() as db:
@@ -70,6 +81,9 @@ class SQLiteStore:
             vehicles={r['id']:json.loads(r['data']) for r in db.execute('SELECT id,data FROM domain_vehicles')}
             bookings=[json.loads(r['data']) for r in db.execute('SELECT data FROM domain_bookings ORDER BY id')]
             canceled=option.get('cancel_ids',[]); affected=set(state['impact']['affected_vehicles'])
+            bookings=list(project_segments(bookings,affected))
+            if any('segment_index' in b for b in bookings) and not option.get('approvable'):
+                raise PlanConflict('Itinerary requires fresh review')
             revised = None
             if 'approvable' in option:
                 if not option['approvable']:
@@ -84,6 +98,8 @@ class SQLiteStore:
                     if not score_options([fresh],rules.model_dump())[0]['approvable']:
                         raise PlanConflict('Inventory changed. Generate fresh options.')
                     if fresh['groups']!=option['groups']:
+                        if any(g.get('leg_ids') or g.get('previous_legs') for g in fresh['groups']+option['groups']):
+                            raise PlanConflict('Itinerary changed. Generate fresh options.')
                         revised=fresh['cost_usd']
                         option=fresh
             for id in canceled:
@@ -106,6 +122,30 @@ class SQLiteStore:
                 group_index=memberships.get(booking['booking_id']); target=None
                 if group_index is not None:
                     group=groups[group_index]; proposed=vehicles.get(group.get('vehicle_id'))
+                    if group.get('previous_legs'):
+                        i=group['segment_index']
+                        old=group['previous_legs']
+                        if old!=booking['leg_ids'] or old[i]!=source:
+                            raise PlanConflict('Booking changed')
+                        replacement=group.get('leg_ids',[proposed['id']])
+                        for key in replacement:
+                            vehicles[key]['available_seats']-=1
+                        legs=old[:i]+replacement+old[i+1:]
+                        saved=json.loads(db.execute('SELECT data FROM domain_bookings WHERE id=?',(booking['booking_id'],)).fetchone()[0])
+                        saved.update(vehicle_id=legs[0],status='rebooked',rebooked_to=legs[0],leg_ids=legs)
+                        db.execute('UPDATE domain_bookings SET data=? WHERE id=?',(json.dumps(saved),booking['booking_id']))
+                        changes.append(dict(booking_id=booking['booking_id'],passenger_id=booking['id'],
+                                            from_vehicle=source,to_vehicle=replacement[0],mode=proposed['mode'],leg_ids=legs))
+                        continue
+                    if group.get('leg_ids'):
+                        legs=group['leg_ids']
+                        for key in legs:
+                            vehicles[key]['available_seats']-=1
+                        booking.update(vehicle_id=legs[0],status='rebooked',rebooked_to=legs[0],leg_ids=legs)
+                        db.execute('UPDATE domain_bookings SET data=? WHERE id=?',(json.dumps(booking),booking['booking_id']))
+                        changes.append(dict(booking_id=booking['booking_id'],passenger_id=booking['id'],
+                                            from_vehicle=source,to_vehicle=legs[0],mode=proposed['mode'],leg_ids=legs))
+                        continue
                     if group_index not in attempted:
                         ids=group.get('booking_ids',[])
                         indexes=[positions[i] for i in ids if i in positions]
@@ -188,6 +228,16 @@ class SQLiteStore:
             if not row or not target: raise ValueError('Booking or service not found')
             booking=json.loads(row['data']); dest=json.loads(target['data'])
             notes=[json.loads(r['data']) for r in db.execute('SELECT data FROM domain_notifications WHERE incident_id=? AND passenger_id=? AND booking_id=?',(incident_id,passenger_id,booking_id))]
+            if booking.get('leg_ids'):
+                legs=booking['leg_ids']
+                if not notes or notes[-1].get('leg_ids')!=legs or vehicle_id not in notes[-1]['alternatives']:
+                    raise PlanConflict('Itinerary changed')
+                onward=json.loads(db.execute('SELECT data FROM domain_vehicles WHERE id=?',(legs[1],)).fetchone()[0])
+                rules=Rules.model_validate(json.loads(db.execute('SELECT state FROM incidents WHERE id=?',(incident_id,)).fetchone()[0])['event']['constraints'])
+                buffer=max(rules.min_connection_min,rules.mode_change_min if dest['mode']!=onward['mode'] else 0)
+                if onward['status']!='scheduled' or instant(dest['arrival'])+60*buffer>instant(onward['departure']):
+                    raise PlanConflict('Onward connection changed')
+                booking['leg_ids']=[dest['id'],*legs[1:]]
             if booking['id']!=passenger_id or not notes: raise ValueError('Booking does not belong to passenger or incident')
             origin_row=db.execute('SELECT data FROM domain_vehicles WHERE id=?',(booking['vehicle_id'],)).fetchone(); origin=json.loads(origin_row['data'])
             if dest['id']==origin['id'] or dest['status']!='scheduled' or dest['available_seats']<=0 or (dest['origin'],dest['destination'])!=(origin['origin'],origin['destination']) or dest['departure']<=origin['departure']: raise ValueError('Alternative unavailable')
@@ -195,7 +245,7 @@ class SQLiteStore:
             dest['available_seats']-=1; booking['vehicle_id']=dest['id']; booking['rebooked_to']=dest['id']; booking['status']='rebooked'
             db.execute('UPDATE domain_vehicles SET data=? WHERE id=?',(json.dumps(dest),dest['id']))
             db.execute('UPDATE domain_bookings SET data=? WHERE id=?',(json.dumps(booking),booking_id))
-            note={**notes[-1], 'kind':'confirmation', 'body':confirmation(notes[-1]['language'],dest['id'],dest['departure']), 'vehicle_id':dest['id'],'rebooked_to':dest['id'],'alternatives':[]}
+            note={**notes[-1], 'leg_ids':booking.get('leg_ids',[]), 'kind':'confirmation', 'body':confirmation(notes[-1]['language'],dest['id'],dest['departure']), 'vehicle_id':dest['id'],'rebooked_to':dest['id'],'alternatives':[]}
             db.execute('INSERT INTO domain_notifications (incident_id,passenger_id,booking_id,data) VALUES (?,?,?,?)',(incident_id,passenger_id,booking_id,json.dumps(note)))
             return {'status':'confirmed','vehicle_id':dest['id']}
 
@@ -365,7 +415,7 @@ class SupabaseStore:
         bookings=[]
         for b in bs:
             p=people[b['passenger_id']]
-            bookings.append({'id':p['id'],'name':p['name'],'tier':b['tier'],'language':p['language'],'booking_id':b['id'],'vehicle_id':b['vehicle_id'],'pnr':b['pnr'],'fare':float(b['fare']),'status':b.get('status','confirmed'),'rebooked_to':b.get('rebooked_to_vehicle_id'),'special':p.get('special'),'family':p.get('family',False),'elderly':p.get('elderly',False),'connection':bool(b['connecting_vehicle_id']),'connecting_vehicle_id':b['connecting_vehicle_id']})
+            bookings.append({'id':p['id'],'name':p['name'],'tier':b['tier'],'language':p['language'],'booking_id':b['id'],'vehicle_id':b['vehicle_id'],'pnr':b['pnr'],'fare':float(b['fare']),'status':b.get('status','confirmed'),'rebooked_to':b.get('rebooked_to_vehicle_id'),'special':p.get('special'),'family':p.get('family',False),'elderly':p.get('elderly',False),'connection':bool(b['connecting_vehicle_id']),'leg_ids':b.get('leg_ids') or [],'connecting_vehicle_id':b['connecting_vehicle_id']})
         return vehicles,bookings,self.network_crew(vehicles)
 
     def network_crew(self,vehicles):
@@ -454,6 +504,15 @@ class SupabaseStore:
         rows=self.client.table('execution_results').select('result').eq('incident_id',incident).eq('plan_version',version).execute().data
         return rows[0]['result'] if rows else None
 
+    def save_crowd_density(self, incident_id, density):
+        state=self.get(incident_id)
+        state['crowd_density']=density
+        self.save(state)
+
+    def get_crowd_density(self, incident_id):
+        state=self.get(incident_id)
+        return state.get('crowd_density') if state else None
+
     def execute_plan(self,state,option):
         if 'approvable' in option:
             # Roll back the entire RPC if concurrent sales changed its allocations.
@@ -464,24 +523,29 @@ class SupabaseStore:
                                  (state['id'],state['plan_version'])).fetchone()
                 if prior:
                     return prior[0]
-                if os.getenv('APP_ENV')=='production':
+                if os.getenv('APP_ENV')=='production' or any(g.get('leg_ids') or g.get('previous_legs') for g in option['groups']):
                     # Lock the reviewed services in a stable order, then reject
                     # cancellations, departures and timetable edits since planning.
                     keys=set(state['impact']['affected_vehicles'])
-                    keys.update(g['vehicle_id'] for g in option['groups'])
+                    keys.update(key for g in option['groups'] for key in g.get('leg_ids',[g['vehicle_id']]))
                     reviewed={v['id']:v for v in state['original_vehicles']}
                     rows=db.execute('''SELECT id,status,dep_at,arr_at,dep_at>clock_timestamp()
                         FROM public.vehicles WHERE id=ANY(%s) ORDER BY id FOR UPDATE''',
                         (sorted(keys),)).fetchall()
                     if len(rows)!=len(keys) or any(
-                        not upcoming or status!='scheduled' or k not in reviewed
+                        (os.getenv('APP_ENV')=='production' and not upcoming) or status!='scheduled' or k not in reviewed
                         or not arr or not reviewed[k].get('arrival')
                         or dep.timestamp()!=instant(reviewed[k]['departure'])
                         or arr.timestamp()!=instant(reviewed[k]['arrival'])
                         for k,status,dep,arr,upcoming in rows):
                         raise PlanConflict('Timetable changed. Generate fresh options.')
-                result=db.execute('SELECT public.syncria_execute_plan(%s,%s)',
-                                  (state['id'],option['option_id'])).fetchone()[0]
+                try:
+                    result=db.execute('SELECT public.syncria_execute_plan(%s,%s)',
+                                      (state['id'],option['option_id'])).fetchone()[0]
+                except psycopg.errors.RaiseException as exc:
+                    if exc.diag.message_primary == 'Itinerary unavailable':
+                        raise PlanConflict('Itinerary changed. Generate fresh options.') from exc
+                    raise
                 verify_manifest(option,result['changes'])
                 order=work_order(state)
                 if order and result.get('work_order'):
@@ -531,6 +595,21 @@ class SupabaseStore:
     def rebook_real(self,incident_id,passenger_id,booking_id,vehicle_id):
         import psycopg
         with psycopg.connect(os.environ['DATABASE_URL'],sslmode='require',prepare_threshold=None,connect_timeout=5) as db:
+            row=db.execute('SELECT leg_ids FROM public.bookings WHERE id=%s FOR UPDATE',(booking_id,)).fetchone()
+            if row and row[0]:
+                valid=db.execute('''SELECT 1 FROM public.notifications n
+                    JOIN public.incidents i ON i.id=n.incident_id
+                    JOIN public.vehicles v ON v.id=%s JOIN public.vehicles z ON z.id=%s
+                    WHERE n.incident_id=%s AND n.passenger_id=%s AND n.booking_id=%s
+                    AND n.plan_version=(i.state->>'plan_version')::integer
+                    AND n.metadata->'leg_ids'=to_jsonb(%s::text[]) AND n.metadata->'alternatives' ? %s
+                    AND z.status='scheduled' AND v.arr_at+make_interval(mins=>greatest(
+                        (i.state#>>'{event,constraints,min_connection_min}')::integer,
+                        CASE WHEN v.mode<>z.mode THEN (i.state#>>'{event,constraints,mode_change_min}')::integer ELSE 0 END))<=z.dep_at
+                    FOR UPDATE OF v,z''',(vehicle_id,row[0][1],incident_id,passenger_id,booking_id,row[0],vehicle_id)).fetchone()
+                if not valid:
+                    raise PlanConflict('Onward connection changed')
+                db.execute('UPDATE public.bookings SET leg_ids[1]=%s WHERE id=%s',(vehicle_id,booking_id))
             args=(incident_id,passenger_id,booking_id)
             result=db.execute('SELECT public.syncria_rebook(%s,%s,%s,%s)',(*args,vehicle_id)).fetchone()[0]
             row=db.execute('''SELECT n.id,n.lang,v.dep_at FROM public.notifications n

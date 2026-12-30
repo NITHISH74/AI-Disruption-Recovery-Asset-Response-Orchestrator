@@ -19,7 +19,7 @@ def run(audio):
                           SYNCRIA_DB=str(Path(tmp)/'fixture.db'),ENABLE_LEGACY_FLOW='0',SECURE_COOKIES='0',
                           CONTROLLER_EMAIL='operator@example.invalid',CONTROLLER_PASSWORD='fixture-password',
                           REQUIRE_CONTROLLER_LOGIN='1',PASSENGER_SIGNING_KEY='local-test-only-'*3,
-                          ENABLE_FORECAST='0',ENABLE_WEATHER='0')
+                          ENABLE_FORECAST='0',ENABLE_WEATHER='0',CROWD_DENSITY_ENABLED='1')
         from app import main
         sock=socket.socket()
         sock.bind(('127.0.0.1',0))
@@ -53,6 +53,12 @@ def run(audio):
                 page.click('#asset-alarm summary')
                 page.click('#asset-alarm button')
                 page.wait_for_selector('#agent-brief strong')
+                with page.expect_response('**/api/crowd') as reading:
+                    page.click('#crowd .start')
+                assert reading.value.status==200
+                density=reading.value.json()
+                assert main.store.get_crowd_density(density['incident_id'])==density
+                page.click('#crowd .stop')
                 page.click('.plan[data-option=B]')
                 page.click('#approve')
                 page.wait_for_selector('#phone-link',state='attached')
@@ -71,7 +77,17 @@ def run(audio):
                 kiosk.wait_for_timeout(2600)
                 kiosk.click('#assistant-mic')
                 kiosk.wait_for_function("document.querySelector('#assistant-input').value.length>0")
-                print('Microphone capture and local transcription passed',flush=True)
+                kiosk.evaluate("() => {speechSynthesis.speak=msg=>{window.spoken={text:msg.text,lang:msg.lang}}}")
+                with kiosk.expect_response('**/voice') as voice:
+                    kiosk.press('#assistant-input','Enter')
+                assert voice.value.status==200
+                kiosk.wait_for_function("window.spoken?.lang==='en-IN'")
+                kiosk.select_option('#journey select','hi')
+                kiosk.fill('#assistant-input','मेरी उड़ान कहाँ है?')
+                kiosk.press('#assistant-input','Enter')
+                kiosk.wait_for_function("window.spoken?.lang==='hi-IN'")
+                kiosk.select_option('#journey select','en')
+                print('Microphone, transcript API, crowd reporting and localized speak calls passed',flush=True)
                 kiosk.fill('#assistant-input','Change my flight')
                 kiosk.press('#assistant-input','Enter')
                 kiosk.wait_for_selector('.rebook',timeout=7000)

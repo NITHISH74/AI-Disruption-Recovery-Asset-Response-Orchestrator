@@ -21,12 +21,13 @@ const Crowd=(()=>{
      categoryAllowlist:['person'],scoreThreshold:0.4
    })
  }
- function mount(root){
+ function mount(root,onReading,loadZones){
    const get=s=>root.querySelector(s)
    const canvas=get('canvas'),ctx=canvas.getContext('2d'),video=get('video'),output=get('output')
    const start=get('.start'),stop=get('.stop'),zone=get('select'),limit=get('input')
    const history=[]
-   let model,stream,timer,session=0
+   let zones=[]
+   let model,stream,timer,session=0,lastReport=0
    function close(message='Camera off'){
      session++
      clearTimeout(timer)
@@ -42,6 +43,7 @@ const Crowd=(()=>{
      start.disabled=false
      stop.disabled=true
      history.length=0
+     lastReport=0
    }
    function frame(){
      if(!stream)return
@@ -49,10 +51,15 @@ const Crowd=(()=>{
        if(video.readyState>=2){
          const w=canvas.width,h=canvas.height=Math.round(w*video.videoHeight/video.videoWidth)
          ctx.drawImage(video,0,0,w,h)
-         const bounds={left:zone.value==='center'?.25:0,right:zone.value==='center'?.75:1,top:0,bottom:1}
+         const bounds=zones.find(z=>z.name===zone.value)??{left:zone.value==='center'?.25:0,right:zone.value==='center'?.75:1,top:0,bottom:1}
          const result=measure(model.detect(canvas).detections,w,h,bounds,limit.valueAsNumber,history)
+         if(result.status!=='Sampling'&&Date.now()-lastReport>=15000){
+           lastReport=Date.now()
+           onReading?.({zone:zone.value,count:result.count,percent:result.percent,
+             status:result.status.startsWith('High')?'High':result.status,timestamp:new Date().toISOString()})
+         }
          ctx.strokeStyle='#ffdf62';ctx.lineWidth=3
-         ctx.strokeRect(w*bounds.left,1,w*(bounds.right-bounds.left),h-2)
+         ctx.strokeRect(w*bounds.left,h*bounds.top,w*(bounds.right-bounds.left),h*(bounds.bottom-bounds.top))
          ctx.strokeStyle='#42efbf'
          for(const {boundingBox:b} of result.inside)ctx.strokeRect(b.originX,b.originY,b.width,b.height)
          output.textContent=result.status+' · '+result.count+' estimated in zone ('+result.percent+'% of threshold) · '+result.total+' detected in frame'
@@ -68,6 +75,15 @@ const Crowd=(()=>{
      stop.disabled=false
      output.textContent='Loading local detector…'
      try{
+       if(loadZones){
+         zones=await loadZones()
+         if(id!==session)return
+         if(zones.length){
+           zone.replaceChildren(...zones.map(z=>new Option(z.name,z.name)))
+           zone.onchange()
+           limit.disabled=true
+         }
+       }
        const detector=await load()
        if(id!==session){detector.close();return}
        model=detector
@@ -84,7 +100,11 @@ const Crowd=(()=>{
      }catch{if(session===id)close('Camera or local model unavailable. Check permissions and installation.')}
    }
    stop.onclick=()=>close()
-   zone.onchange=()=>{history.length=0}
+   zone.onchange=()=>{
+     history.length=0
+     const active=zones.find(z=>z.name===zone.value)
+     if(active)limit.value=active.capacity
+   }
    limit.oninput=()=>{history.length=0;if(!limit.validity.valid)close('Enter a valid threshold')}
    root.ontoggle=()=>{if(!root.open)close()}
    document.addEventListener('visibilitychange',()=>{if(document.hidden)close()})

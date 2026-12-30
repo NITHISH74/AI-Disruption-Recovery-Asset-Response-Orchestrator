@@ -17,7 +17,7 @@ function renderSchedule(){
 }
 $('#schedule-prev').onclick=()=>{if(schedulePage>0){schedulePage--;renderSchedule()}};
 $('#schedule-next').onclick=()=>{if((schedulePage+1)*schedulePageSize<schedule.length){schedulePage++;renderSchedule()}};
-function render(){if(!state)return;let i=state.impact||{}, ids=i.affected_vehicles||[];$('#status-banner').classList.add('alert');$('#status-title').textContent=state.event.type.replaceAll('_',' ').toUpperCase()+' · '+state.event.asset_id;$('#status-sub').textContent=`Incident ${state.id} · Estimated recovery ${state.event.duration_h} hours`;$('#status-end').textContent=state.status==='done'?'RECOVERY ACTIONED':'INCIDENT ACTIVE';$('#metric-services').textContent=ids.length;$('#metric-pax').textContent=i.pax_count||0;$('#metric-crew').textContent=(i.crew_risks||[]).length;$('#metric-services').classList.toggle('warning-count',ids.length>0);$('#metric-pax').classList.toggle('warning-count',(i.pax_count||0)>0);$('#metric-crew').classList.toggle('risk-count',(i.crew_risks||[]).length>0);$('#metric-services-sub').textContent='Incident '+state.id;$('#metric-status').textContent=state.status==='awaiting_approval'?'Needs review':state.status==='expired'?'Expired':state.status==='done'?'Actioned':'In progress';$('#metric-status-sub').textContent=state.status==='awaiting_approval'?'Controller decision required':'Recovery workflow';$('#impact-tag').textContent=state.id;$('#service-count').textContent=ids.length;$('#repair').disabled=!!state.event.recovered_early;renderImpact();renderLogs();renderPlans();renderPassengers();renderOrders();renderRoi();if(state.savings&&roiVersion!==state.id+':'+state.savings.plan_version){roiVersion=state.id+':'+state.savings.plan_version;loadRoi();refreshSchedule()}}
+function render(){if(!state)return;let i=state.impact||{}, ids=i.affected_vehicles||[];$('#status-banner').classList.add('alert');$('#status-title').textContent=state.event.type.replaceAll('_',' ').toUpperCase()+' · '+state.event.asset_id;$('#status-sub').textContent=`Incident ${state.id} · Estimated recovery ${state.event.duration_h} hours`;$('#status-end').textContent=state.status==='done'?'RECOVERY ACTIONED':'INCIDENT ACTIVE';$('#metric-services').textContent=ids.length;$('#metric-pax').textContent=i.pax_count||0;$('#metric-crew').textContent=(i.crew_risks||[]).length;$('#metric-services').classList.toggle('warning-count',ids.length>0);$('#metric-pax').classList.toggle('warning-count',(i.pax_count||0)>0);$('#metric-crew').classList.toggle('risk-count',(i.crew_risks||[]).length>0);$('#metric-services-sub').textContent='Incident '+state.id;$('#metric-status').textContent=state.status==='awaiting_approval'?'Needs review':state.status==='manual_review'?'Ticket review required':state.status==='expired'?'Expired':state.status==='done'?'Actioned':'In progress';$('#metric-status-sub').textContent=state.status==='awaiting_approval'?'Controller decision required':'Recovery workflow';$('#impact-tag').textContent=state.id;$('#service-count').textContent=ids.length;$('#repair').disabled=!!state.event.recovered_early;renderImpact();renderLogs();renderPlans();renderPassengers();renderOrders();renderRoi();if(state.savings&&roiVersion!==state.id+':'+state.savings.plan_version){roiVersion=state.id+':'+state.savings.plan_version;loadRoi();refreshSchedule()}}
 function renderImpact(){if(!state)return;const i=state.impact, el=$('#impact-content');if(!i){el.className='empty';el.innerHTML='<strong>Analyzing network impact…</strong>';return}$('#impact-summary').textContent=i.summary_md||'';$('#impact-summary').classList.toggle('hidden',!i.summary_md);el.className='impact-list';if(activeTab==='services'){el.innerHTML=`<p style="color:#91a3b5;font-size:11px;line-height:1.5">${i.pax_count} travelers across ${i.affected_vehicles.length} services are affected. ${i.connections} travelers have connections that may need review.</p>`+i.affected_vehicles.map(id=>{let v=schedule.find(x=>x.id===id);return `<div class="row"><strong>${esc(id)}</strong><span>${esc(v?.origin)} → ${esc(v?.destination)}</span><span>${v?.departure?new Date(v.departure).toLocaleTimeString('en-GB',{timeZone:'UTC',hour:'2-digit',minute:'2-digit'}):'—'} UTC</span><span style="color:#ecb677">● Affected</span></div>`}).join('')}else if(activeTab==='travelers'){el.innerHTML=(i.passengers_top||i.priority_pax||[]).slice(0,10).map(p=>`<div class="row"><strong>${esc(p.name)}</strong><span>${esc(p.vehicle_id)}</span><span style="color:#eac47f">${esc(p.tier.toUpperCase())}</span></div>`).join('')||'<p>No priority passengers affected.</p>'}else{el.innerHTML=(i.crew_risks||[]).map(c=>`<div class="row"><strong>${esc(c.name)}</strong><span>${esc(c.vehicle_id)}</span><span style="color:#e8ad78">${esc(c.overage_h)}h over duty limit</span></div>`).join('')||'<p>No crew duty risks identified.</p>'}}
 function renderLogs(){const icons={detector:'⚡',impact:'▥',planner:'✳',conductor:'◎',executor:'✓',communicator:'✉',triage:'⚙'};$('#activity-body').innerHTML=state.logs.slice().reverse().map(l=>`<div class="log-row"><div class="log-icon">${icons[l.agent]||'•'}</div><div><strong>${esc(l.agent)}</strong><time>${new Date(l.at).toLocaleTimeString('en-GB',{timeZone:'UTC'})}</time><p>${esc(l.message)}</p></div></div>`).join('')}
 $('#fresh-review').onclick=async function(){
@@ -38,7 +38,7 @@ function renderBrief(recommended,locked){
  <p>${esc(pick.explanation)}</p>`:'<strong>No crew-safe option meets all rules. Review constraints and crew coverage.</strong>'
  $('#agent-brief').innerHTML=`<section>${overview}
  ${advice?.rationale?`<p>Agent favors ${esc(advice.advisory_option)} to ${esc(advice.rationale.replaceAll('_',' '))}. Trade-offs include ${list(advice.trade_offs)}. Reported risks &middot; ${list(advice.risks)}.</p>`:'<p>Deterministic assessment. No validated model advice available.</p>'}
- ${memory?`<small>${memory.samples} local outcomes &middot; Graphify ${esc(memory.graphify)} ${prior}</small>`:''}</section>
+ ${memory?`<small>${memory.samples} outcomes from ${esc(memory.source||'local')} &middot; Graphify ${esc(memory.graphify)} ${prior}</small>`:''}</section>
  ${triage?`<section><strong>${esc(triage.team)}</strong><p>${esc(triage.diagnosis)}</p>
  ${triage.requires_order?`<p>${esc(triage.priority)} priority &middot; ${triage.estimate_min} min estimated from dispatch, including ${triage.verification_min} min for verification.</p><small>Work order issued on approval where an asset is registered. Maintenance clearance required.</small>`:'<small>Staffing response only</small>'}</section>`:''}`
 }
@@ -58,13 +58,25 @@ function renderPassengers(){
  const firstById=new Map();notes.forEach(n=>{if(!firstById.has(n.passenger_id)||(n.plan_version||1)>(firstById.get(n.passenger_id).plan_version||1))firstById.set(n.passenger_id,n)});
  if(!firstById.has(passengerChoice))passengerChoice=firstById.keys().next().value;
  const note=firstById.get(passengerChoice), personal=notes.filter(n=>n.passenger_id===passengerChoice);
- el.innerHTML=`<div class="phone-frame"><label for="passenger-picker">DEMO PASSENGER</label><select id="passenger-picker">${[...firstById.values()].map(n=>`<option value="${esc(n.passenger_id)}" ${n.passenger_id===passengerChoice?'selected':''}>${esc(n.name||n.passenger_id)} · ${esc(n.pnr||n.passenger_id)} · ${esc(n.language||'en')}</option>`).join('')}</select><div class="phone-title">Your journey</div>${note.priority?`<p>Your priority rank: #${note.priority.rank} of ${note.priority.total} — medic passengers are seated first.</p>`:''}${personal.map(n=>`<div class="passenger-card"><h3>${esc(n.name||note.name)} <small>· ${esc(n.pnr||note.pnr)} · ${esc((n.language||'en').toUpperCase())}</small></h3><p>${esc(n.body)}</p></div>`).join('')}<div id="journey"></div><button class="secondary" id="phone-link">Copy private 15-minute passenger link</button></div>`;
+ el.innerHTML=`<div class="phone-frame"><label for="passenger-picker">DEMO PASSENGER</label><select id="passenger-picker">${[...firstById.values()].map(n=>`<option value="${esc(n.passenger_id)}" ${n.passenger_id===passengerChoice?'selected':''}>${esc(n.name||n.passenger_id)} · ${esc(n.pnr||n.passenger_id)} · ${esc(n.language||'en')}</option>`).join('')}</select><div class="phone-title">Your journey</div>${note.priority?`<p>Your priority rank: #${note.priority.rank} of ${note.priority.total} — medic passengers are seated first.</p>`:''}${personal.map(n=>`<div class="passenger-card"><h3>${esc(n.name||note.name)} <small>· ${esc(n.pnr||note.pnr)} · ${esc((n.language||'en').toUpperCase())}</small></h3><p>${esc(n.body)}</p></div>`).join('')}<div id="journey"></div><button class="secondary" id="phone-link">Copy private 15-minute passenger link</button> <button class="secondary" id="phone-code">Get telephone access code</button> <button class="secondary" id="email-notice">Send email notice</button><p id="delivery-result" role="status"></p></div>`;
  $('#passenger-picker').onchange=e=>{passengerChoice=e.target.value;renderPassengers()};
  const id=state.id
  Journey.mount($('#journey'),api,id,note,async()=>{
    const updated=await api('/api/incidents/'+id)
    if(state?.id===id){state=updated;render();toast('Rebooking confirmed')}
  })
+ for(const [button, endpoint] of [['#phone-code','telephone-code'],['#email-notice','email-notice']]){
+   $(button).onclick=async()=>{
+     const control=$(button), output=$('#delivery-result')
+     control.disabled=true
+     try{
+       const result=await api('/api/incidents/'+id+'/'+endpoint,{method:'POST',body:JSON.stringify({
+         passenger_id:note.passenger_id,booking_id:note.booking_id})})
+       output.textContent=result.code?'Private code '+result.code+' · expires in 10 minutes':'Email accepted by relay'
+     }catch(e){output.textContent=e.message}
+     finally{control.disabled=false}
+   }
+ }
  $('#phone-link').onclick=async()=>{
    try{
      const scope={passenger_id:note.passenger_id,booking_id:note.booking_id}
@@ -173,7 +185,9 @@ $('#report-event').onsubmit=async e=>{
    connectStream(state.id)
  }catch(err){toast(err.message)}finally{button.disabled=false}
 }
-const stopCrowd=Crowd.mount($('#crowd'))
+const stopCrowd=Crowd.mount($('#crowd'),reading=>{
+ if(state?.id)api('/api/crowd',{method:'POST',body:JSON.stringify({...reading,incident_id:state.id})}).catch(()=>{})
+},()=>api('/api/field/zones'))
 function authenticate(result){
  signedIn=true
  production=result.production===true

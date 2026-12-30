@@ -59,7 +59,7 @@ def run():
         url = f'postgresql://postgres:{password}@127.0.0.1:{pg}/postgres'
         env = {k:v for k,v in os.environ.items() if not k.upper().startswith(
             ('GRAPHIFY_','PG','SUPABASE','PGRST','LLM_','CONTROLLER_','DATABASE_')) and not k.endswith('_API_KEY')}
-        env.update(APP_ENV='test',PYTHON_DOTENV_DISABLED='1', ENABLE_FORECAST='0', ENABLE_WEATHER='0',
+        env.update(SYNCRIA_FIXTURES=str(base),APP_ENV='test',PYTHON_DOTENV_DISABLED='1', ENABLE_FORECAST='0', ENABLE_WEATHER='0',
                    ENABLE_LEGACY_FLOW='0', REFRESH_DEMO_SCHEDULE='0', DEMO_SCHEDULE_DATE='',
                    CHECKPOINTER='postgres', DB_BACKEND='supabase', DATABASE_URL=url,
                    REQUIRE_CONTROLLER_LOGIN='1', CONTROLLER_EMAIL='ops@example.invalid',
@@ -77,7 +77,7 @@ def run():
         try:
             with psycopg.connect(url, sslmode='require') as db:
                 db.execute('CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS')
-                for script in ('schema','seed','phase3','phase4','phase6','phase61'):
+                for script in ('schema','seed','phase3','phase4','phase6','phase61','deploy/telephone','deploy/operational'):
                     db.execute((ROOT/(script+'.sql')).read_text(encoding='utf-8'))
                 db.execute('GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role; '
                            'GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO service_role')
@@ -124,6 +124,18 @@ def worker(stage):
         os.environ.update(APP_ENV='production',SECURE_COOKIES='1',SUPABASE_URL='https://local.example.invalid',
                           SUPABASE_ANON_KEY='fixture-public',SUPABASE_SERVICE_ROLE_KEY='fixture-server',
                           ALLOWED_ORIGINS='',CONTROLLER_PASSWORD='')
+        directory=Path(os.environ['SYNCRIA_FIXTURES'])
+        rules=directory/'rules.yaml'
+        rules.write_text((ROOT/'operator_rules.example.yaml').read_text().replace('approved_by: null','approved_by: disposable'))
+        mapping=directory/'map.json'
+        mapping.write_text('{"flight":{"AK-204":"AK-204"}}')
+        os.environ.update(SYNCRIA_RULES_FILE=str(rules),SYNCRIA_SERVICE_MAP=str(mapping),
+                          SYNCRIA_TICKET_URL='https://tickets.invalid',SYNCRIA_TICKET_TOKEN='fixture')
+        from app import integrations
+        def mock_issue(method,url,token,**kwargs):
+            ref=kwargs['json']['reference']
+            return dict(reference=ref,status='confirmed',ticket_id=ref,pnr='fixture')
+        integrations.request=mock_issue
         with psycopg.connect(os.environ['DATABASE_URL'],sslmode='require') as db:
             db.execute("UPDATE crew SET duty_start=now(), duty_limit_hours=10 WHERE id IN (SELECT crew_id FROM crew_assignments WHERE vehicle_id='AK-204')")
             db.execute("UPDATE vehicles SET status='scheduled', dep_at=now()+interval '30 minutes',arr_at=now()+interval '90 minutes' WHERE id='AK-204'")
@@ -145,6 +157,15 @@ def worker(stage):
     client = TestClient(main.app)
     headers = {'Authorization':'Bearer ops'}
     assert client.get('/health').status_code==200
+    from app import telephone
+    scope=['fixture-incident','fixture-passenger','fixture-booking',1]
+    code=telephone.issue_code(main.store,scope,main.signature)
+    digest=main.signature('phone:'+code)
+    assert telephone.claim(main.store,digest,'fixture-call')==scope
+    assert telephone.claim(main.store,digest,'different-call',consume=True) is None
+    assert telephone.claim(main.store,digest,'fixture-call',consume=True)==scope
+    assert telephone.claim(main.store,digest,'fixture-call',consume=True) is None
+
     assert client.get('/api/metrics',headers=headers).headers['cache-control']=='no-store'
     if stage=='production':
         secure=TestClient(main.app,base_url='https://testserver')
@@ -161,7 +182,12 @@ def worker(stage):
         assert secure.get('/api/session').json()['production']
         assert secure.post('/api/watches').status_code==403
         assert secure.post('/api/incidents',json={'event':{'type':'storm','source':'chaos_console'}}).status_code==422
-        response=secure.post('/api/incidents',json={'event':{'type':'engine','source':'controller','asset_id':'AK-204'}})
+        from datetime import datetime, timezone
+        os.environ['SYNCRIA_FLIGHT_FEED_TOKEN']='fixture-telemetry-credential-only'
+        feed_auth={'Authorization':'Bearer '+os.environ['SYNCRIA_FLIGHT_FEED_TOKEN']}
+        report=dict(event_id='flight-delay-1',service_id='AK-204',status='delayed',delay_minutes=45,
+                    observed_at=datetime.now(timezone.utc).isoformat())
+        response=secure.post('/api/telemetry/flight',json=report,headers=feed_auth)
         assert response.status_code==202,response.status_code
         url='/api/incidents/'+response.json()['incident_id']
         current=secure.get(url).json()
@@ -177,8 +203,43 @@ def worker(stage):
         assert fresh['status']=='awaiting_approval' and fresh['plan_version']==2
         committed=secure.post(url+'/decision',json=dict(action='approve',option_id='A',plan_version=2))
         assert committed.status_code==200 and committed.json()['status']=='done',committed.status_code
+        assert not committed.json()['work_orders']
         assert len(main.store.audit_data(current['id'])['executions'])==1
         print('Production startup, secure session, stale timetable rollback and fresh approval passed',flush=True)
+        os.environ['CROWD_DENSITY_ENABLED']='1'
+        with psycopg.connect(os.environ['DATABASE_URL'],sslmode='require') as db:
+            db.execute("INSERT INTO hubs(id,name,city,type) VALUES ('TA','A','A','airport'),('TB','B','B','airport'),('TC','C','C','airport'),('TD','D','D','station')")
+            db.execute("UPDATE vehicles SET from_hub='TA',to_hub='TC',status='scheduled',dep_at=now()+interval '30 minutes',arr_at=now()+interval '90 minutes' WHERE id='AK-203'")
+            db.execute('''INSERT INTO vehicles(id,mode,no,from_hub,to_hub,dep_at,arr_at,capacity,available_seats)
+                VALUES ('T1','flight','1','TA','TB',now()+interval '2 hours',now()+interval '3 hours',120,120),
+                       ('T2','train','2','TB','TD',now()+interval '4 hours',now()+interval '5 hours',120,120),
+                       ('T3','bus','3','TD','TC',now()+interval '6 hours',now()+interval '7 hours',120,120),
+                       ('T4','train','4','TB','TD',now()+interval '4 hours 15 minutes',now()+interval '5 hours 10 minutes',120,120)''')
+            db.execute("INSERT INTO crew_assignments(crew_id,vehicle_id,role) SELECT c.id,v,'driver' FROM (SELECT id FROM crew WHERE duty_start>=now()-interval '10 minutes' LIMIT 1) c CROSS JOIN unnest(ARRAY['T1','T2','T3','T4']) v")
+        response=secure.post('/api/incidents',json={'event':{'type':'engine','source':'controller','asset_id':'AK-203'}})
+        multi=response.json()['incident_id']
+        route='/api/incidents/'+multi
+        proposed=secure.get(route).json()
+        option=next(o for o in proposed['options'] if o['approvable'] and any(g.get('leg_ids') for g in o['groups']))
+        reading=dict(incident_id=multi,zone='center',count=15,percent=150,status='High',timestamp=datetime.now(timezone.utc).isoformat())
+        assert secure.post('/api/crowd',json=reading).status_code==200
+        response=secure.post(route+'/decision',json=dict(action='approve',option_id=option['option_id'],plan_version=1))
+        assert response.status_code==200,response.text[:160]
+        changes=response.json()['executed']['changes']
+        assert changes and all(c['leg_ids']==['T1','T2','T3'] for c in changes)
+        with psycopg.connect(os.environ['DATABASE_URL'],sslmode='require') as db:
+            assert db.execute("SELECT available_seats FROM vehicles WHERE id IN ('T1','T2','T3')").fetchall()==[(120-len(changes),)]*3
+        assert len(response.json()['executed']['tickets'])==len(changes)*3
+        response=secure.post('/api/incidents',json={'event':{'type':'engine','source':'controller','asset_id':'T2'}})
+        route='/api/incidents/'+response.json()['incident_id']
+        proposed=secure.get(route).json()
+        option=next(o for o in proposed['options'] if o['approvable'] and o['groups'])
+        response=secure.post(route+'/decision',json=dict(action='approve',option_id=option['option_id'],plan_version=1))
+        assert response.status_code==200,response.text[:160]
+        updated=response.json()['executed']['changes']
+        assert len(updated)==len(changes) and all(c['leg_ids']==['T1','T4','T3'] for c in updated)
+        print('Mixed-mode PostgreSQL itinerary and middle-leg exchange passed',flush=True)
+
         main.store.pool.close()
         main.graph.checkpointer.conn.close()
         return

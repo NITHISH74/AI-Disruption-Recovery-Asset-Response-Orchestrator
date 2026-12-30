@@ -6,6 +6,7 @@ import os
 import re
 from urllib.parse import urlsplit
 
+PREFIX='Syncria recovery '
 EVENTS={'storm','engine','signal','crew_noshow'}
 
 
@@ -36,7 +37,7 @@ def call(name, **args):
         if urlsplit(url).scheme!='https':
             raise ValueError('HTTPS required')
         result=asyncio.run(exchange(url,token,name,dict(repository_id=repo,**args)))
-        if not isinstance(result,dict) or result.get('error') or result.get('ok') is False:
+        if not isinstance(result,dict) or result.get('error') or result.get('ok') is False or result.get('stored') is False:
             raise ValueError('Invalid response')
         return 'responded',result
     except Exception:
@@ -47,30 +48,32 @@ class MemoryAgent:
     def recall(self,store,event):
         if event not in EVENTS:
             raise ValueError('Unknown disruption')
-        try:
-            history=store.outcomes(event)
-            local='available'
-        except Exception:
-            history=[]
-            local='unavailable'
-        status,data=call('recall',query='Syncria recovery '+event)
-        # Only recognized outcome markers are exposed. External advice cannot
-        # double-count local evidence or authorize execution.
-        markers=set()
-        facts=data.get('facts')
-        if isinstance(facts,list):
-            for fact in facts[:20]:
-                if not isinstance(fact,dict):
-                    continue
-                text=fact.get('text') or fact.get('statement') or fact.get('fact')
-                if isinstance(text,str):
-                    match=re.fullmatch(r'Syncria recovery '+event+r' ([ABC]) (seated|shortfall) ([a-f0-9]{20})',text)
-                    if match:
-                        markers.add(match.groups())
-        summary={code:{'samples':sum(c==code for c,_,_ in markers),
-                       'seated':sum(c==code and outcome=='seated' for c,outcome,_ in markers)}
-                 for code in 'ABC' if any(c==code for c,_,_ in markers)}
-        return history,dict(local=local,samples=len(history),graphify=status,prior=summary)
+        status,data=call('recall',query=PREFIX+event,include_turns=True)
+        if status != 'responded':
+            try:
+                history=store.outcomes(event)
+            except Exception:
+                return [],dict(source='none',local='unavailable',samples=0,graphify=status,prior={})
+            return history,dict(source='fallback',local='available',samples=len(history),graphify=status,prior={})
+        # The graph is authoritative even when it has no matching outcomes.
+        markers={}
+        facts=[row for field in ('facts','turns') if isinstance(data.get(field),list) for row in data[field][:50]]
+        for fact in facts[:100]:
+            if not isinstance(fact,dict):
+                continue
+            text=fact.get('text') or fact.get('statement') or fact.get('fact') or fact.get('content')
+            if isinstance(text,str):
+                match=re.fullmatch(re.escape(PREFIX)+event+r' ([ABC]) (seated|shortfall|no-displacements) ([a-f0-9]{20})',text)
+                if match:
+                    code,outcome,key=match.groups()
+                    outcome=(code,outcome)
+                    markers[key]=outcome if key not in markers or markers[key]==outcome else None
+        history=[dict(chosen_option=code,success=outcome!='shortfall')
+                 for marker in markers.values() if marker is not None for code,outcome in (marker,)]
+        summary={code:{'samples':sum(row['chosen_option']==code for row in history),
+                       'seated':sum(row['chosen_option']==code and row['success'] for row in history)}
+                 for code in 'ABC' if any(row['chosen_option']==code for row in history)}
+        return history,dict(source='graphify',local='unused',samples=len(history),graphify=status,prior=summary)
 
     def remember(self,state):
         event=state['event']['type']
@@ -78,10 +81,8 @@ class MemoryAgent:
         if event not in EVENTS or code not in ('A','B','C'):
             return 'skipped'
         changes=state['executed']['changes']
-        if not changes:
-            return 'no_displacements'
-        outcome='seated' if all(c.get('to_vehicle') for c in changes) else 'shortfall'
+        outcome=('seated' if all(c.get('to_vehicle') for c in changes) else 'shortfall') if changes else 'no-displacements'
         key=hashlib.sha256(f"{state['id']}/{state['plan_version']}".encode()).hexdigest()[:20]
         status,_=call('remember',session_id='recovery-'+key,
-                      text=f'Syncria recovery {event} {code} {outcome} {key}',tags=['syncria',event])
+                      text=f'{PREFIX}{event} {code} {outcome} {key}',tags=['syncria',event])
         return status

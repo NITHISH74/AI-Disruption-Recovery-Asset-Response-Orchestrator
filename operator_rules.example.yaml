@@ -1,0 +1,21 @@
+# Deliberately invalid until reviewed and signed off.
+approved_by: null
+revision: "example"
+cost_per_passenger_hour: 15
+repair_window_minutes: 120
+clearance_minutes: 45
+crew_duty_limit_hours: 8
+transfer_minutes: 30
+mode_change_minutes: 45
+alternate_assets: []
+rebooking_fee: 25
+compensation_fraction: 0.1
+transfer_fee: 20
+missed_connection_fee: 75
+flight_hour: 180
+surface_hour: 60
+flight_reroute: 350
+surface_reroute: 150
+exposure_eur: [250,400,600]
+exposure_delay_hours: 3
+manual_baseline_per_passenger: 120

@@ -66,11 +66,23 @@ def make_notifications(state, original_bookings, original_vehicles, current_vehi
         route=(old['origin'],old['destination'])
         source=target or current.get(old['id'],old)
         departure=source['departure']
+        legs=change.get('leg_ids',[]) if change else b.get('leg_ids',[])
+        if legs:
+            source=current[legs[0]]
+            departure=source['departure']
+            route=(source['origin'],source['destination'])
         chosen=later(routes[route],departure,3,source,b.get('connecting_vehicle_id'))
         rail=later(rail_routes[route],departure,1,source,b.get('connecting_vehicle_id'))
         if rail and rail[0] not in chosen: chosen=chosen[:2]+rail
+        if legs:
+            onward=current[legs[1]]
+            chosen=[v for v in later(routes[route],departure,20,source,legs[1])
+                    if v.get('arrival') and instant(v['arrival'])+60*max(rules.min_connection_min,
+                        rules.mode_change_min if v['mode']!=onward['mode'] else 0)<=instant(onward['departure'])][:3]
         alternatives=[v['id'] for v in chosen]; alt=', '.join(f"{v['id']} ({v['mode']}, {v['departure']})" for v in chosen) or '—'
         lang=b.get('language','en'); lang=lang if lang in CAUSES else 'en'; cause=CAUSES[lang][state['event']['type']]; eta=state['event']['expected_end']
+        if state['event'].get('service_status'):
+            cause={'en':'a service status update','hi':'सेवा स्थिति अपडेट','ta':'சேவை நிலை மாற்றம்','es':'una actualización del servicio'}[lang]
         if lang=='hi':
             outcome=(f"आपको {target['id']} पर {target['departure']} के लिए पुनः बुक किया गया है।" if target else ('अभी कोई सीट आवंटित नहीं हुई है।' if change else 'आपकी सेवा के लिए देरी की योजना स्वीकृत है।'))
             parts=[f"नमस्ते {b['name']}, आपकी सेवा {old['id']} {'रद्द है' if change else 'विलंबित है'}।",f"कारण: {cause}।",outcome,f"आप स्वयं विकल्प चुन सकते हैं (रेल सहित यदि उपलब्ध): {alt}।",f"अनुमानित सुधार: {eta}।"]
@@ -83,7 +95,10 @@ def make_notifications(state, original_bookings, original_vehicles, current_vehi
         else:
             outcome=(f"We rebooked you on {target['id']} at {target['departure']}." if target else ('No replacement seat has been assigned yet.' if change else 'A delay plan was approved for your service.'))
             parts=[f"Hi {b['name']}, your service {old['id']} is {'canceled' if change else 'delayed'}.",f"The cause is {cause}.",outcome,f"You can choose another option, including rail when available: {alt}.",f"Estimated recovery: {eta}."]
-        notes.append({'kind':'initial','priority':ranks[b['booking_id']],'passenger_id':b['id'],'booking_id':b['booking_id'],'name':b['name'],'pnr':b['pnr'],'language':lang,'vehicle_id':old['id'],'rebooked_to':target['id'] if target else None,'body':' '.join(parts),'elements':{'what':parts[0],'why':parts[1],'done':parts[2],'choice':parts[3],'when':parts[4]},'alternatives':alternatives})
+        if legs:
+            label={'en':'Itinerary','es':'Itinerario','hi':'यात्रा मार्ग','ta':'பயண வழி'}[lang]
+            parts.append(label+' · '+' → '.join(f"{key} ({current[key]['departure']})" for key in legs))
+        notes.append({'leg_ids':legs,'kind':'initial','priority':ranks[b['booking_id']],'passenger_id':b['id'],'booking_id':b['booking_id'],'name':b['name'],'pnr':b['pnr'],'language':lang,'vehicle_id':old['id'],'rebooked_to':target['id'] if target else None,'body':' '.join(parts),'elements':{'what':parts[0],'why':parts[1],'done':parts[2],'choice':parts[3],'when':parts[4]},'alternatives':alternatives})
     return notes
 
 GREETINGS={'en':'Hello {name}.','hi':'नमस्ते {name}।','ta':'வணக்கம் {name}.','es':'Hola {name}.'}

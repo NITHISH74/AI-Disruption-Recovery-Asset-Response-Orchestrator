@@ -53,9 +53,15 @@ def regulatory_exposure(bookings,vehicles,event,option):
                 dep=datetime.fromisoformat(v['departure'].replace('Z','+00:00'))
                 delay=max(0,(end-dep).total_seconds()/3600)
             except (KeyError,ValueError,TypeError): delay=max(0,event.get('duration_h',0))
-        amount=compensation_eur(distance_km(v),delay,canceled)
+        if policy:=event.get('policy'):
+            km=v.get('distance_km')
+            amount=None if km is None else policy['exposure_eur'][0 if km<=1500 else 1 if km<=3500 else 2]
+            if km is not None and not canceled and delay<policy['exposure_delay_hours']:
+                amount=0
+        else:
+            amount=compensation_eur(distance_km(v),delay,canceled)
         if amount is None: unknown.add(b['id']); continue
         if b['id'] not in per_person or amount>per_person[b['id']]:
             per_person[b['id']]=amount
             details[b['id']]={'passenger_id':b['id'],'booking_id':b['booking_id'],'estimated_eur':amount,'distance_km':round(distance_km(v),1),'assumed_delay_h':round(delay,2),'canceled':canceled}
-    return {'total_eur':sum(per_person.values()),'passengers_considered':len(per_person),'eligible_count':sum(amount>0 for amount in per_person.values()),'unknown_distance_count':len(unknown),'passengers':list(details.values()),'basis':'illustrative EU-style exposure; jurisdiction and exclusions not assessed'}
+    return {'total_eur':sum(per_person.values()),'passengers_considered':len(per_person),'eligible_count':sum(amount>0 for amount in per_person.values()),'unknown_distance_count':len(unknown),'passengers':list(details.values()),'basis':'operator estimate' if event.get('policy') else 'illustrative EU-style exposure; jurisdiction and exclusions not assessed'}
