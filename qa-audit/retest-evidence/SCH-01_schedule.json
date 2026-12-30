@@ -1,0 +1,882 @@
+{
+  "status": 200,
+  "body": {
+    "vehicles": [
+      {
+        "id": "AK-201",
+        "mode": "flight",
+        "origin": "BLR",
+        "destination": "DEL",
+        "departure": "2026-12-30T06:00:00+00:00",
+        "arrival": "2026-12-30T08:00:00+00:00",
+        "capacity": 180,
+        "available_seats": 35,
+        "status": "scheduled",
+        "asset_id": "RW-17R"
+      },
+      {
+        "id": "AK-202",
+        "mode": "flight",
+        "origin": "BLR",
+        "destination": "BOM",
+        "departure": "2026-12-30T06:24:00+00:00",
+        "arrival": "2026-12-30T08:24:00+00:00",
+        "capacity": 180,
+        "available_seats": 35,
+        "status": "scheduled",
+        "asset_id": "RW-17R"
+      },
+      {
+        "id": "AK-203",
+        "mode": "flight",
+        "origin": "DEL",
+        "destination": "BLR",
+        "departure": "2026-12-30T06:48:00+00:00",
+        "arrival": "2026-12-30T08:48:00+00:00",
+        "capacity": 180,
+        "available_seats": 35,
+        "status": "scheduled",
+        "asset_id": "RW-17R"
+      },
+      {
+        "id": "AK-204",
+        "mode": "flight",
+        "origin": "BOM",
+        "destination": "BLR",
+        "departure": "2026-12-30T07:12:00+00:00",
+        "arrival": "2026-12-30T09:12:00+00:00",
+        "capacity": 180,
+        "available_seats": 35,
+        "status": "scheduled",
+        "asset_id": "RW-17R"
+      },
+      {
+        "id": "AK-205",
+        "mode": "flight",
+        "origin": "BLR",
+        "destination": "DEL",
+        "departure": "2026-12-30T07:36:00+00:00",
+        "arrival": "2026-12-30T09:36:00+00:00",
+        "capacity": 180,
+        "available_seats": 35,
+        "status": "scheduled",
+        "asset_id": "RW-17R"
+      },
+      {
+        "id": "AK-206",
+        "mode": "flight",
+        "origin": "BLR",
+        "destination": "BOM",
+        "departure": "2026-12-30T08:00:00+00:00",
+        "arrival": "2026-12-30T10:00:00+00:00",
+        "capacity": 180,
+        "available_seats": 35,
+        "status": "scheduled",
+        "asset_id": "RW-17R"
+      },
+      {
+        "id": "AK-207",
+        "mode": "flight",
+        "origin": "DEL",
+        "destination": "BLR",
+        "departure": "2026-12-30T08:24:00+00:00",
+        "arrival": "2026-12-30T10:24:00+00:00",
+        "capacity": 180,
+        "available_seats": 35,
+        "status": "scheduled",
+        "asset_id": "RW-35L"
+      },
+      {
+        "id": "AK-208",
+        "mode": "flight",
+        "origin": "BOM",
+        "destination": "BLR",
+        "departure": "2026-12-30T08:48:00+00:00",
+        "arrival": "2026-12-30T10:48:00+00:00",
+        "capacity": 180,
+        "available_seats": 35,
+        "status": "scheduled",
+        "asset_id": "RW-35L"
+      },
+      {
+        "id": "AK-209",
+        "mode": "flight",
+        "origin": "BLR",
+        "destination": "DEL",
+        "departure": "2026-12-30T09:12:00+00:00",
+        "arrival": "2026-12-30T11:12:00+00:00",
+        "capacity": 180,
+        "available_seats": 35,
+        "status": "scheduled",
+        "asset_id": "RW-35L"
+      },
+      {
+        "id": "AK-210",
+        "mode": "flight",
+        "origin": "BLR",
+        "destination": "BOM",
+        "departure": "2026-12-30T09:36:00+00:00",
+        "arrival": "2026-12-30T11:36:00+00:00",
+        "capacity": 180,
+        "available_seats": 35,
+        "status": "scheduled",
+        "asset_id": "RW-35L"
+      },
+      {
+        "id": "AK-211",
+        "mode": "flight",
+        "origin": "DEL",
+        "destination": "BLR",
+        "departure": "2026-12-30T10:00:00+00:00",
+        "arrival": "2026-12-30T12:00:00+00:00",
+        "capacity": 180,
+        "available_seats": 35,
+        "status": "scheduled",
+        "asset_id": "RW-35L"
+      },
+      {
+        "id": "AK-212",
+        "mode": "flight",
+        "origin": "BOM",
+        "destination": "BLR",
+        "departure": "2026-12-30T10:24:00+00:00",
+        "arrival": "2026-12-30T12:24:00+00:00",
+        "capacity": 180,
+        "available_seats": 35,
+        "status": "scheduled",
+        "asset_id": "RW-35L"
+      },
+      {
+        "id": "AK-213",
+        "mode": "flight",
+        "origin": "BLR",
+        "destination": "DEL",
+        "departure": "2026-12-30T10:48:00+00:00",
+        "arrival": "2026-12-30T12:48:00+00:00",
+        "capacity": 180,
+        "available_seats": 35,
+        "status": "scheduled",
+        "asset_id": "RW-35L"
+      },
+      {
+        "id": "AK-214",
+        "mode": "flight",
+        "origin": "BLR",
+        "destination": "BOM",
+        "departure": "2026-12-30T11:12:00+00:00",
+        "arrival": "2026-12-30T13:12:00+00:00",
+        "capacity": 180,
+        "available_seats": 35,
+        "status": "scheduled",
+        "asset_id": "RW-35L"
+      },
+      {
+        "id": "AK-215",
+        "mode": "flight",
+        "origin": "DEL",
+        "destination": "BLR",
+        "departure": "2026-12-30T11:36:00+00:00",
+        "arrival": "2026-12-30T13:36:00+00:00",
+        "capacity": 180,
+        "available_seats": 35,
+        "status": "scheduled",
+        "asset_id": "RW-35L"
+      },
+      {
+        "id": "AK-216",
+        "mode": "flight",
+        "origin": "BOM",
+        "destination": "BLR",
+        "departure": "2026-12-30T12:00:00+00:00",
+        "arrival": "2026-12-30T14:00:00+00:00",
+        "capacity": 180,
+        "available_seats": 35,
+        "status": "scheduled",
+        "asset_id": "RW-35L"
+      },
+      {
+        "id": "AK-217",
+        "mode": "flight",
+        "origin": "BLR",
+        "destination": "DEL",
+        "departure": "2026-12-30T12:24:00+00:00",
+        "arrival": "2026-12-30T14:24:00+00:00",
+        "capacity": 180,
+        "available_seats": 35,
+        "status": "scheduled",
+        "asset_id": "RW-35L"
+      },
+      {
+        "id": "AK-218",
+        "mode": "flight",
+        "origin": "BLR",
+        "destination": "BOM",
+        "departure": "2026-12-30T12:48:00+00:00",
+        "arrival": "2026-12-30T14:48:00+00:00",
+        "capacity": 180,
+        "available_seats": 35,
+        "status": "scheduled",
+        "asset_id": "RW-35L"
+      },
+      {
+        "id": "AK-219",
+        "mode": "flight",
+        "origin": "DEL",
+        "destination": "BLR",
+        "departure": "2026-12-30T13:12:00+00:00",
+        "arrival": "2026-12-30T15:12:00+00:00",
+        "capacity": 180,
+        "available_seats": 35,
+        "status": "scheduled",
+        "asset_id": "RW-35L"
+      },
+      {
+        "id": "AK-220",
+        "mode": "flight",
+        "origin": "BOM",
+        "destination": "BLR",
+        "departure": "2026-12-30T13:36:00+00:00",
+        "arrival": "2026-12-30T15:36:00+00:00",
+        "capacity": 180,
+        "available_seats": 35,
+        "status": "scheduled",
+        "asset_id": "RW-35L"
+      },
+      {
+        "id": "AK-221",
+        "mode": "flight",
+        "origin": "BLR",
+        "destination": "DEL",
+        "departure": "2026-12-30T14:00:00+00:00",
+        "arrival": "2026-12-30T16:00:00+00:00",
+        "capacity": 180,
+        "available_seats": 35,
+        "status": "scheduled",
+        "asset_id": "RW-35L"
+      },
+      {
+        "id": "AK-222",
+        "mode": "flight",
+        "origin": "BLR",
+        "destination": "BOM",
+        "departure": "2026-12-30T14:24:00+00:00",
+        "arrival": "2026-12-30T16:24:00+00:00",
+        "capacity": 180,
+        "available_seats": 35,
+        "status": "scheduled",
+        "asset_id": "RW-35L"
+      },
+      {
+        "id": "AK-223",
+        "mode": "flight",
+        "origin": "DEL",
+        "destination": "BLR",
+        "departure": "2026-12-30T14:48:00+00:00",
+        "arrival": "2026-12-30T16:48:00+00:00",
+        "capacity": 180,
+        "available_seats": 35,
+        "status": "scheduled",
+        "asset_id": "RW-35L"
+      },
+      {
+        "id": "AK-224",
+        "mode": "flight",
+        "origin": "BOM",
+        "destination": "BLR",
+        "departure": "2026-12-30T15:12:00+00:00",
+        "arrival": "2026-12-30T17:12:00+00:00",
+        "capacity": 180,
+        "available_seats": 35,
+        "status": "scheduled",
+        "asset_id": "RW-35L"
+      },
+      {
+        "id": "AK-225",
+        "mode": "flight",
+        "origin": "BLR",
+        "destination": "DEL",
+        "departure": "2026-12-30T15:36:00+00:00",
+        "arrival": "2026-12-30T17:36:00+00:00",
+        "capacity": 180,
+        "available_seats": 35,
+        "status": "scheduled",
+        "asset_id": "RW-35L"
+      },
+      {
+        "id": "AK-226",
+        "mode": "flight",
+        "origin": "BLR",
+        "destination": "BOM",
+        "departure": "2026-12-30T16:00:00+00:00",
+        "arrival": "2026-12-30T18:00:00+00:00",
+        "capacity": 180,
+        "available_seats": 35,
+        "status": "scheduled",
+        "asset_id": "RW-35L"
+      },
+      {
+        "id": "AK-227",
+        "mode": "flight",
+        "origin": "DEL",
+        "destination": "BLR",
+        "departure": "2026-12-30T16:24:00+00:00",
+        "arrival": "2026-12-30T18:24:00+00:00",
+        "capacity": 180,
+        "available_seats": 35,
+        "status": "scheduled",
+        "asset_id": "RW-35L"
+      },
+      {
+        "id": "AK-228",
+        "mode": "flight",
+        "origin": "BOM",
+        "destination": "BLR",
+        "departure": "2026-12-30T16:48:00+00:00",
+        "arrival": "2026-12-30T18:48:00+00:00",
+        "capacity": 180,
+        "available_seats": 35,
+        "status": "scheduled",
+        "asset_id": "RW-35L"
+      },
+      {
+        "id": "AK-229",
+        "mode": "flight",
+        "origin": "BLR",
+        "destination": "DEL",
+        "departure": "2026-12-30T17:12:00+00:00",
+        "arrival": "2026-12-30T19:12:00+00:00",
+        "capacity": 180,
+        "available_seats": 35,
+        "status": "scheduled",
+        "asset_id": "RW-35L"
+      },
+      {
+        "id": "AK-230",
+        "mode": "flight",
+        "origin": "BLR",
+        "destination": "BOM",
+        "departure": "2026-12-30T17:36:00+00:00",
+        "arrival": "2026-12-30T19:36:00+00:00",
+        "capacity": 180,
+        "available_seats": 35,
+        "status": "scheduled",
+        "asset_id": "RW-35L"
+      },
+      {
+        "id": "AK-231",
+        "mode": "flight",
+        "origin": "DEL",
+        "destination": "BLR",
+        "departure": "2026-12-30T18:00:00+00:00",
+        "arrival": "2026-12-30T20:00:00+00:00",
+        "capacity": 180,
+        "available_seats": 35,
+        "status": "scheduled",
+        "asset_id": "RW-35L"
+      },
+      {
+        "id": "AK-232",
+        "mode": "flight",
+        "origin": "BOM",
+        "destination": "BLR",
+        "departure": "2026-12-30T18:24:00+00:00",
+        "arrival": "2026-12-30T20:24:00+00:00",
+        "capacity": 180,
+        "available_seats": 35,
+        "status": "scheduled",
+        "asset_id": "RW-35L"
+      },
+      {
+        "id": "AK-233",
+        "mode": "flight",
+        "origin": "BLR",
+        "destination": "DEL",
+        "departure": "2026-12-30T18:48:00+00:00",
+        "arrival": "2026-12-30T20:48:00+00:00",
+        "capacity": 180,
+        "available_seats": 35,
+        "status": "scheduled",
+        "asset_id": "RW-35L"
+      },
+      {
+        "id": "AK-234",
+        "mode": "flight",
+        "origin": "BLR",
+        "destination": "BOM",
+        "departure": "2026-12-30T19:12:00+00:00",
+        "arrival": "2026-12-30T21:12:00+00:00",
+        "capacity": 180,
+        "available_seats": 35,
+        "status": "scheduled",
+        "asset_id": "RW-35L"
+      },
+      {
+        "id": "AK-235",
+        "mode": "flight",
+        "origin": "DEL",
+        "destination": "BLR",
+        "departure": "2026-12-30T19:36:00+00:00",
+        "arrival": "2026-12-30T21:36:00+00:00",
+        "capacity": 180,
+        "available_seats": 35,
+        "status": "scheduled",
+        "asset_id": "RW-35L"
+      },
+      {
+        "id": "AK-236",
+        "mode": "flight",
+        "origin": "BOM",
+        "destination": "BLR",
+        "departure": "2026-12-30T20:00:00+00:00",
+        "arrival": "2026-12-30T22:00:00+00:00",
+        "capacity": 180,
+        "available_seats": 35,
+        "status": "scheduled",
+        "asset_id": "RW-35L"
+      },
+      {
+        "id": "AK-237",
+        "mode": "flight",
+        "origin": "BLR",
+        "destination": "DEL",
+        "departure": "2026-12-30T20:24:00+00:00",
+        "arrival": "2026-12-30T22:24:00+00:00",
+        "capacity": 180,
+        "available_seats": 35,
+        "status": "scheduled",
+        "asset_id": "RW-35L"
+      },
+      {
+        "id": "AK-238",
+        "mode": "flight",
+        "origin": "BLR",
+        "destination": "BOM",
+        "departure": "2026-12-30T20:48:00+00:00",
+        "arrival": "2026-12-30T22:48:00+00:00",
+        "capacity": 180,
+        "available_seats": 35,
+        "status": "scheduled",
+        "asset_id": "RW-35L"
+      },
+      {
+        "id": "AK-239",
+        "mode": "flight",
+        "origin": "DEL",
+        "destination": "BLR",
+        "departure": "2026-12-30T21:12:00+00:00",
+        "arrival": "2026-12-30T23:12:00+00:00",
+        "capacity": 180,
+        "available_seats": 35,
+        "status": "scheduled",
+        "asset_id": "RW-35L"
+      },
+      {
+        "id": "AK-240",
+        "mode": "flight",
+        "origin": "BOM",
+        "destination": "BLR",
+        "departure": "2026-12-30T21:36:00+00:00",
+        "arrival": "2026-12-30T23:36:00+00:00",
+        "capacity": 180,
+        "available_seats": 35,
+        "status": "scheduled",
+        "asset_id": "RW-35L"
+      },
+      {
+        "id": "TR-1201",
+        "mode": "train",
+        "origin": "BLR",
+        "destination": "DEL",
+        "departure": "2026-12-30T06:00:00+00:00",
+        "arrival": "2026-12-30T08:00:00+00:00",
+        "capacity": 240,
+        "available_seats": 60,
+        "status": "scheduled",
+        "asset_id": "S-12"
+      },
+      {
+        "id": "TR-1202",
+        "mode": "train",
+        "origin": "DEL",
+        "destination": "BLR",
+        "departure": "2026-12-30T06:24:00+00:00",
+        "arrival": "2026-12-30T08:24:00+00:00",
+        "capacity": 240,
+        "available_seats": 60,
+        "status": "scheduled",
+        "asset_id": "S-12"
+      },
+      {
+        "id": "TR-1203",
+        "mode": "train",
+        "origin": "BLR",
+        "destination": "DEL",
+        "departure": "2026-12-30T06:48:00+00:00",
+        "arrival": "2026-12-30T08:48:00+00:00",
+        "capacity": 240,
+        "available_seats": 60,
+        "status": "scheduled",
+        "asset_id": "S-12"
+      },
+      {
+        "id": "TR-1204",
+        "mode": "train",
+        "origin": "DEL",
+        "destination": "BLR",
+        "departure": "2026-12-30T07:12:00+00:00",
+        "arrival": "2026-12-30T09:12:00+00:00",
+        "capacity": 240,
+        "available_seats": 60,
+        "status": "scheduled",
+        "asset_id": "S-12"
+      },
+      {
+        "id": "TR-1205",
+        "mode": "train",
+        "origin": "BLR",
+        "destination": "DEL",
+        "departure": "2026-12-30T07:36:00+00:00",
+        "arrival": "2026-12-30T09:36:00+00:00",
+        "capacity": 240,
+        "available_seats": 60,
+        "status": "scheduled",
+        "asset_id": "S-12"
+      },
+      {
+        "id": "TR-1206",
+        "mode": "train",
+        "origin": "DEL",
+        "destination": "BLR",
+        "departure": "2026-12-30T08:00:00+00:00",
+        "arrival": "2026-12-30T10:00:00+00:00",
+        "capacity": 240,
+        "available_seats": 60,
+        "status": "scheduled",
+        "asset_id": "S-12"
+      },
+      {
+        "id": "TR-1207",
+        "mode": "train",
+        "origin": "DEL",
+        "destination": "BLR",
+        "departure": "2026-12-30T08:24:00+00:00",
+        "arrival": "2026-12-30T10:24:00+00:00",
+        "capacity": 240,
+        "available_seats": 60,
+        "status": "scheduled",
+        "asset_id": "TS-09"
+      },
+      {
+        "id": "TR-1208",
+        "mode": "train",
+        "origin": "BOM",
+        "destination": "BLR",
+        "departure": "2026-12-30T08:48:00+00:00",
+        "arrival": "2026-12-30T10:48:00+00:00",
+        "capacity": 240,
+        "available_seats": 60,
+        "status": "scheduled",
+        "asset_id": "TS-09"
+      },
+      {
+        "id": "TR-1209",
+        "mode": "train",
+        "origin": "BLR",
+        "destination": "DEL",
+        "departure": "2026-12-30T09:12:00+00:00",
+        "arrival": "2026-12-30T11:12:00+00:00",
+        "capacity": 240,
+        "available_seats": 60,
+        "status": "scheduled",
+        "asset_id": "TS-09"
+      },
+      {
+        "id": "TR-1210",
+        "mode": "train",
+        "origin": "BLR",
+        "destination": "BOM",
+        "departure": "2026-12-30T09:36:00+00:00",
+        "arrival": "2026-12-30T11:36:00+00:00",
+        "capacity": 240,
+        "available_seats": 60,
+        "status": "scheduled",
+        "asset_id": "TS-09"
+      },
+      {
+        "id": "TR-1211",
+        "mode": "train",
+        "origin": "DEL",
+        "destination": "BLR",
+        "departure": "2026-12-30T10:00:00+00:00",
+        "arrival": "2026-12-30T12:00:00+00:00",
+        "capacity": 240,
+        "available_seats": 60,
+        "status": "scheduled",
+        "asset_id": "TS-09"
+      },
+      {
+        "id": "TR-1212",
+        "mode": "train",
+        "origin": "BOM",
+        "destination": "BLR",
+        "departure": "2026-12-30T10:24:00+00:00",
+        "arrival": "2026-12-30T12:24:00+00:00",
+        "capacity": 240,
+        "available_seats": 60,
+        "status": "scheduled",
+        "asset_id": "TS-09"
+      },
+      {
+        "id": "TR-1213",
+        "mode": "train",
+        "origin": "BLR",
+        "destination": "DEL",
+        "departure": "2026-12-30T10:48:00+00:00",
+        "arrival": "2026-12-30T12:48:00+00:00",
+        "capacity": 240,
+        "available_seats": 60,
+        "status": "scheduled",
+        "asset_id": "TS-09"
+      },
+      {
+        "id": "TR-1214",
+        "mode": "train",
+        "origin": "BLR",
+        "destination": "BOM",
+        "departure": "2026-12-30T11:12:00+00:00",
+        "arrival": "2026-12-30T13:12:00+00:00",
+        "capacity": 240,
+        "available_seats": 60,
+        "status": "scheduled",
+        "asset_id": "TS-09"
+      },
+      {
+        "id": "TR-1215",
+        "mode": "train",
+        "origin": "DEL",
+        "destination": "BLR",
+        "departure": "2026-12-30T11:36:00+00:00",
+        "arrival": "2026-12-30T13:36:00+00:00",
+        "capacity": 240,
+        "available_seats": 60,
+        "status": "scheduled",
+        "asset_id": "TS-09"
+      },
+      {
+        "id": "TR-1216",
+        "mode": "train",
+        "origin": "BOM",
+        "destination": "BLR",
+        "departure": "2026-12-30T12:00:00+00:00",
+        "arrival": "2026-12-30T14:00:00+00:00",
+        "capacity": 240,
+        "available_seats": 60,
+        "status": "scheduled",
+        "asset_id": "TS-09"
+      },
+      {
+        "id": "TR-1217",
+        "mode": "train",
+        "origin": "BLR",
+        "destination": "DEL",
+        "departure": "2026-12-30T12:24:00+00:00",
+        "arrival": "2026-12-30T14:24:00+00:00",
+        "capacity": 240,
+        "available_seats": 60,
+        "status": "scheduled",
+        "asset_id": "TS-09"
+      },
+      {
+        "id": "TR-1218",
+        "mode": "train",
+        "origin": "BLR",
+        "destination": "BOM",
+        "departure": "2026-12-30T12:48:00+00:00",
+        "arrival": "2026-12-30T14:48:00+00:00",
+        "capacity": 240,
+        "available_seats": 60,
+        "status": "scheduled",
+        "asset_id": "TS-09"
+      },
+      {
+        "id": "TR-1219",
+        "mode": "train",
+        "origin": "DEL",
+        "destination": "BLR",
+        "departure": "2026-12-30T13:12:00+00:00",
+        "arrival": "2026-12-30T15:12:00+00:00",
+        "capacity": 240,
+        "available_seats": 60,
+        "status": "scheduled",
+        "asset_id": "TS-09"
+      },
+      {
+        "id": "TR-1220",
+        "mode": "train",
+        "origin": "BOM",
+        "destination": "BLR",
+        "departure": "2026-12-30T13:36:00+00:00",
+        "arrival": "2026-12-30T15:36:00+00:00",
+        "capacity": 240,
+        "available_seats": 60,
+        "status": "scheduled",
+        "asset_id": "TS-09"
+      }
+    ],
+    "total": 60,
+    "passengers": 1500,
+    "crew": [
+      {
+        "name": "Capt. Rao",
+        "vehicle_id": "AK-201",
+        "remaining_hours": 1
+      },
+      {
+        "name": "Capt. Sharma",
+        "vehicle_id": "AK-202",
+        "remaining_hours": 1
+      },
+      {
+        "name": "Capt. Singh",
+        "vehicle_id": "AK-203",
+        "remaining_hours": 8
+      },
+      {
+        "name": "Capt. Iyer",
+        "vehicle_id": "AK-204",
+        "remaining_hours": 8
+      },
+      {
+        "name": "Capt. Patel",
+        "vehicle_id": "AK-205",
+        "remaining_hours": 8
+      },
+      {
+        "name": "Capt. Khan",
+        "vehicle_id": "AK-206",
+        "remaining_hours": 8
+      },
+      {
+        "name": "Crew 7",
+        "vehicle_id": "AK-207",
+        "remaining_hours": 8
+      },
+      {
+        "name": "Crew 8",
+        "vehicle_id": "AK-208",
+        "remaining_hours": 8
+      },
+      {
+        "name": "Crew 9",
+        "vehicle_id": "AK-209",
+        "remaining_hours": 8
+      },
+      {
+        "name": "Crew 10",
+        "vehicle_id": "AK-210",
+        "remaining_hours": 8
+      },
+      {
+        "name": "Crew 11",
+        "vehicle_id": "AK-211",
+        "remaining_hours": 8
+      },
+      {
+        "name": "Crew 12",
+        "vehicle_id": "AK-212",
+        "remaining_hours": 8
+      },
+      {
+        "name": "Crew 13",
+        "vehicle_id": "AK-213",
+        "remaining_hours": 8
+      },
+      {
+        "name": "Crew 14",
+        "vehicle_id": "AK-214",
+        "remaining_hours": 8
+      },
+      {
+        "name": "Crew 15",
+        "vehicle_id": "AK-215",
+        "remaining_hours": 8
+      },
+      {
+        "name": "Crew 16",
+        "vehicle_id": "AK-216",
+        "remaining_hours": 8
+      },
+      {
+        "name": "Crew 17",
+        "vehicle_id": "AK-217",
+        "remaining_hours": 8
+      },
+      {
+        "name": "Crew 18",
+        "vehicle_id": "AK-218",
+        "remaining_hours": 8
+      },
+      {
+        "name": "Crew 19",
+        "vehicle_id": "AK-219",
+        "remaining_hours": 8
+      },
+      {
+        "name": "Crew 20",
+        "vehicle_id": "AK-220",
+        "remaining_hours": 8
+      },
+      {
+        "name": "Crew 21",
+        "vehicle_id": "AK-221",
+        "remaining_hours": 8
+      },
+      {
+        "name": "Crew 22",
+        "vehicle_id": "AK-222",
+        "remaining_hours": 8
+      },
+      {
+        "name": "Crew 23",
+        "vehicle_id": "AK-223",
+        "remaining_hours": 8
+      },
+      {
+        "name": "Crew 24",
+        "vehicle_id": "AK-224",
+        "remaining_hours": 8
+      },
+      {
+        "name": "Crew 25",
+        "vehicle_id": "AK-225",
+        "remaining_hours": 8
+      },
+      {
+        "name": "Crew 26",
+        "vehicle_id": "AK-226",
+        "remaining_hours": 8
+      },
+      {
+        "name": "Crew 27",
+        "vehicle_id": "AK-227",
+        "remaining_hours": 8
+      },
+      {
+        "name": "Crew 28",
+        "vehicle_id": "AK-228",
+        "remaining_hours": 8
+      },
+      {
+        "name": "Crew 29",
+        "vehicle_id": "AK-229",
+        "remaining_hours": 8
+      },
+      {
+        "name": "Crew 30",
+        "vehicle_id": "AK-230",
+        "remaining_hours": 8
+      }
+    ]
+  },
+  "passed": true
+}

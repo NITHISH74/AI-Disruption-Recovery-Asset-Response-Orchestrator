@@ -1,0 +1,8 @@
+{
+  "status": 200,
+  "body": {
+    "text": "SHIFT HANDOVER \u2014 synthetic demo\nActive incidents: 1.\n- INC-955EC317A24A47DC: awaiting_approval (storm)\nRecent decisions:\n- None recorded in recent incident snapshots.\nPending approvals: 1.\nCrew warnings: 22 (simplified duty projection).\nOpen work orders: 0.",
+    "basis": "Demo snapshot; verify before operational use"
+  },
+  "passed": true
+}

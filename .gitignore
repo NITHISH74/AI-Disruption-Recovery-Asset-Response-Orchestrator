@@ -13,3 +13,5 @@ dist/
 node_modules/
 
 /rust/target/
+/qa-audit/session_token.txt
+/server.log

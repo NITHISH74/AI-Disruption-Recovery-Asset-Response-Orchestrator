@@ -1,0 +1,23 @@
+{
+  "status": 200,
+  "body": {
+    "impact_keys": [
+      "inbound_links",
+      "duty_margin_seconds",
+      "binding_duty_ids",
+      "affected_vehicles",
+      "pax_count",
+      "pax_breakdown",
+      "missed_connections",
+      "connections",
+      "crew_risks",
+      "priority_pax",
+      "passengers_top",
+      "passenger_ids",
+      "summary_md"
+    ],
+    "pax_count": 150,
+    "has_options": true
+  },
+  "passed": true
+}

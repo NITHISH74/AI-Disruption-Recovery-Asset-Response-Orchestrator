@@ -1,0 +1,9 @@
+{
+  "status": 200,
+  "body": {
+    "status": "ok",
+    "storage": "supabase",
+    "engine": "python"
+  },
+  "passed": true
+}

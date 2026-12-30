@@ -1,0 +1,10 @@
+{
+  "status": 200,
+  "body": {
+    "month": "2026-12",
+    "total_savings_usd": 0,
+    "incident_count": 0,
+    "basis": "estimated, latest executed plan per incident; not actual realized savings"
+  },
+  "passed": true
+}

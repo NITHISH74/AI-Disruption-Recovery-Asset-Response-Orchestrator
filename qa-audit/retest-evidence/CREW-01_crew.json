@@ -1,0 +1,579 @@
+{
+  "status": 200,
+  "body": {
+    "crew": [
+      {
+        "id": "Capt. Rao",
+        "name": "Capt. Rao",
+        "role": "Unknown (synthetic)",
+        "duty_start": "2026-12-29T19:00:00+00:00",
+        "duty_limit_hours": 12,
+        "assignments": [
+          {
+            "vehicle_id": "AK-201",
+            "departure": "2026-12-30T06:00:00+00:00",
+            "arrival": "2026-12-30T08:00:00+00:00"
+          }
+        ],
+        "used_h": 25.48,
+        "remaining_h": -13.48,
+        "duty_end": "2026-12-30T07:00:00+00:00",
+        "alert": "Duty limit reached",
+        "projected_violations": []
+      },
+      {
+        "id": "Capt. Sharma",
+        "name": "Capt. Sharma",
+        "role": "Unknown (synthetic)",
+        "duty_start": "2026-12-29T19:24:00+00:00",
+        "duty_limit_hours": 12,
+        "assignments": [
+          {
+            "vehicle_id": "AK-202",
+            "departure": "2026-12-30T06:24:00+00:00",
+            "arrival": "2026-12-30T08:24:00+00:00"
+          }
+        ],
+        "used_h": 25.08,
+        "remaining_h": -13.08,
+        "duty_end": "2026-12-30T07:24:00+00:00",
+        "alert": "Duty limit reached",
+        "projected_violations": []
+      },
+      {
+        "id": "Capt. Singh",
+        "name": "Capt. Singh",
+        "role": "Unknown (synthetic)",
+        "duty_start": "2026-12-30T02:48:00+00:00",
+        "duty_limit_hours": 12,
+        "assignments": [
+          {
+            "vehicle_id": "AK-203",
+            "departure": "2026-12-30T06:48:00+00:00",
+            "arrival": "2026-12-30T08:48:00+00:00"
+          }
+        ],
+        "used_h": 17.68,
+        "remaining_h": -5.68,
+        "duty_end": "2026-12-30T14:48:00+00:00",
+        "alert": "Duty limit reached",
+        "projected_violations": []
+      },
+      {
+        "id": "Capt. Iyer",
+        "name": "Capt. Iyer",
+        "role": "Unknown (synthetic)",
+        "duty_start": "2026-12-30T03:12:00+00:00",
+        "duty_limit_hours": 12,
+        "assignments": [
+          {
+            "vehicle_id": "AK-204",
+            "departure": "2026-12-30T07:12:00+00:00",
+            "arrival": "2026-12-30T09:12:00+00:00"
+          }
+        ],
+        "used_h": 17.28,
+        "remaining_h": -5.28,
+        "duty_end": "2026-12-30T15:12:00+00:00",
+        "alert": "Duty limit reached",
+        "projected_violations": []
+      },
+      {
+        "id": "Capt. Patel",
+        "name": "Capt. Patel",
+        "role": "Unknown (synthetic)",
+        "duty_start": "2026-12-30T03:36:00+00:00",
+        "duty_limit_hours": 12,
+        "assignments": [
+          {
+            "vehicle_id": "AK-205",
+            "departure": "2026-12-30T07:36:00+00:00",
+            "arrival": "2026-12-30T09:36:00+00:00"
+          }
+        ],
+        "used_h": 16.88,
+        "remaining_h": -4.88,
+        "duty_end": "2026-12-30T15:36:00+00:00",
+        "alert": "Duty limit reached",
+        "projected_violations": []
+      },
+      {
+        "id": "Capt. Khan",
+        "name": "Capt. Khan",
+        "role": "Unknown (synthetic)",
+        "duty_start": "2026-12-30T04:00:00+00:00",
+        "duty_limit_hours": 12,
+        "assignments": [
+          {
+            "vehicle_id": "AK-206",
+            "departure": "2026-12-30T08:00:00+00:00",
+            "arrival": "2026-12-30T10:00:00+00:00"
+          }
+        ],
+        "used_h": 16.48,
+        "remaining_h": -4.48,
+        "duty_end": "2026-12-30T16:00:00+00:00",
+        "alert": "Duty limit reached",
+        "projected_violations": []
+      },
+      {
+        "id": "Crew 7",
+        "name": "Crew 7",
+        "role": "Unknown (synthetic)",
+        "duty_start": "2026-12-30T04:24:00+00:00",
+        "duty_limit_hours": 12,
+        "assignments": [
+          {
+            "vehicle_id": "AK-207",
+            "departure": "2026-12-30T08:24:00+00:00",
+            "arrival": "2026-12-30T10:24:00+00:00"
+          }
+        ],
+        "used_h": 16.08,
+        "remaining_h": -4.08,
+        "duty_end": "2026-12-30T16:24:00+00:00",
+        "alert": "Duty limit reached",
+        "projected_violations": []
+      },
+      {
+        "id": "Crew 8",
+        "name": "Crew 8",
+        "role": "Unknown (synthetic)",
+        "duty_start": "2026-12-30T04:48:00+00:00",
+        "duty_limit_hours": 12,
+        "assignments": [
+          {
+            "vehicle_id": "AK-208",
+            "departure": "2026-12-30T08:48:00+00:00",
+            "arrival": "2026-12-30T10:48:00+00:00"
+          }
+        ],
+        "used_h": 15.68,
+        "remaining_h": -3.68,
+        "duty_end": "2026-12-30T16:48:00+00:00",
+        "alert": "Duty limit reached",
+        "projected_violations": []
+      },
+      {
+        "id": "Crew 9",
+        "name": "Crew 9",
+        "role": "Unknown (synthetic)",
+        "duty_start": "2026-12-30T05:12:00+00:00",
+        "duty_limit_hours": 12,
+        "assignments": [
+          {
+            "vehicle_id": "AK-209",
+            "departure": "2026-12-30T09:12:00+00:00",
+            "arrival": "2026-12-30T11:12:00+00:00"
+          }
+        ],
+        "used_h": 15.28,
+        "remaining_h": -3.28,
+        "duty_end": "2026-12-30T17:12:00+00:00",
+        "alert": "Duty limit reached",
+        "projected_violations": []
+      },
+      {
+        "id": "Crew 10",
+        "name": "Crew 10",
+        "role": "Unknown (synthetic)",
+        "duty_start": "2026-12-30T05:36:00+00:00",
+        "duty_limit_hours": 12,
+        "assignments": [
+          {
+            "vehicle_id": "AK-210",
+            "departure": "2026-12-30T09:36:00+00:00",
+            "arrival": "2026-12-30T11:36:00+00:00"
+          }
+        ],
+        "used_h": 14.88,
+        "remaining_h": -2.88,
+        "duty_end": "2026-12-30T17:36:00+00:00",
+        "alert": "Duty limit reached",
+        "projected_violations": []
+      },
+      {
+        "id": "Crew 11",
+        "name": "Crew 11",
+        "role": "Unknown (synthetic)",
+        "duty_start": "2026-12-30T06:00:00+00:00",
+        "duty_limit_hours": 12,
+        "assignments": [
+          {
+            "vehicle_id": "AK-211",
+            "departure": "2026-12-30T10:00:00+00:00",
+            "arrival": "2026-12-30T12:00:00+00:00"
+          }
+        ],
+        "used_h": 14.48,
+        "remaining_h": -2.48,
+        "duty_end": "2026-12-30T18:00:00+00:00",
+        "alert": "Duty limit reached",
+        "projected_violations": []
+      },
+      {
+        "id": "Crew 12",
+        "name": "Crew 12",
+        "role": "Unknown (synthetic)",
+        "duty_start": "2026-12-30T06:24:00+00:00",
+        "duty_limit_hours": 12,
+        "assignments": [
+          {
+            "vehicle_id": "AK-212",
+            "departure": "2026-12-30T10:24:00+00:00",
+            "arrival": "2026-12-30T12:24:00+00:00"
+          }
+        ],
+        "used_h": 14.08,
+        "remaining_h": -2.08,
+        "duty_end": "2026-12-30T18:24:00+00:00",
+        "alert": "Duty limit reached",
+        "projected_violations": []
+      },
+      {
+        "id": "Crew 13",
+        "name": "Crew 13",
+        "role": "Unknown (synthetic)",
+        "duty_start": "2026-12-30T06:48:00+00:00",
+        "duty_limit_hours": 12,
+        "assignments": [
+          {
+            "vehicle_id": "AK-213",
+            "departure": "2026-12-30T10:48:00+00:00",
+            "arrival": "2026-12-30T12:48:00+00:00"
+          }
+        ],
+        "used_h": 13.68,
+        "remaining_h": -1.68,
+        "duty_end": "2026-12-30T18:48:00+00:00",
+        "alert": "Duty limit reached",
+        "projected_violations": []
+      },
+      {
+        "id": "Crew 14",
+        "name": "Crew 14",
+        "role": "Unknown (synthetic)",
+        "duty_start": "2026-12-30T07:12:00+00:00",
+        "duty_limit_hours": 12,
+        "assignments": [
+          {
+            "vehicle_id": "AK-214",
+            "departure": "2026-12-30T11:12:00+00:00",
+            "arrival": "2026-12-30T13:12:00+00:00"
+          }
+        ],
+        "used_h": 13.28,
+        "remaining_h": -1.28,
+        "duty_end": "2026-12-30T19:12:00+00:00",
+        "alert": "Duty limit reached",
+        "projected_violations": []
+      },
+      {
+        "id": "Crew 15",
+        "name": "Crew 15",
+        "role": "Unknown (synthetic)",
+        "duty_start": "2026-12-30T07:36:00+00:00",
+        "duty_limit_hours": 12,
+        "assignments": [
+          {
+            "vehicle_id": "AK-215",
+            "departure": "2026-12-30T11:36:00+00:00",
+            "arrival": "2026-12-30T13:36:00+00:00"
+          }
+        ],
+        "used_h": 12.88,
+        "remaining_h": -0.88,
+        "duty_end": "2026-12-30T19:36:00+00:00",
+        "alert": "Duty limit reached",
+        "projected_violations": []
+      },
+      {
+        "id": "Crew 16",
+        "name": "Crew 16",
+        "role": "Unknown (synthetic)",
+        "duty_start": "2026-12-30T08:00:00+00:00",
+        "duty_limit_hours": 12,
+        "assignments": [
+          {
+            "vehicle_id": "AK-216",
+            "departure": "2026-12-30T12:00:00+00:00",
+            "arrival": "2026-12-30T14:00:00+00:00"
+          }
+        ],
+        "used_h": 12.48,
+        "remaining_h": -0.48,
+        "duty_end": "2026-12-30T20:00:00+00:00",
+        "alert": "Duty limit reached",
+        "projected_violations": []
+      },
+      {
+        "id": "Crew 17",
+        "name": "Crew 17",
+        "role": "Unknown (synthetic)",
+        "duty_start": "2026-12-30T08:24:00+00:00",
+        "duty_limit_hours": 12,
+        "assignments": [
+          {
+            "vehicle_id": "AK-217",
+            "departure": "2026-12-30T12:24:00+00:00",
+            "arrival": "2026-12-30T14:24:00+00:00"
+          }
+        ],
+        "used_h": 12.08,
+        "remaining_h": -0.08,
+        "duty_end": "2026-12-30T20:24:00+00:00",
+        "alert": "Duty limit reached",
+        "projected_violations": []
+      },
+      {
+        "id": "Crew 18",
+        "name": "Crew 18",
+        "role": "Unknown (synthetic)",
+        "duty_start": "2026-12-30T08:48:00+00:00",
+        "duty_limit_hours": 12,
+        "assignments": [
+          {
+            "vehicle_id": "AK-218",
+            "departure": "2026-12-30T12:48:00+00:00",
+            "arrival": "2026-12-30T14:48:00+00:00"
+          }
+        ],
+        "used_h": 11.68,
+        "remaining_h": 0.32,
+        "duty_end": "2026-12-30T20:48:00+00:00",
+        "alert": "Less than 2 hours remaining",
+        "projected_violations": []
+      },
+      {
+        "id": "Crew 19",
+        "name": "Crew 19",
+        "role": "Unknown (synthetic)",
+        "duty_start": "2026-12-30T09:12:00+00:00",
+        "duty_limit_hours": 12,
+        "assignments": [
+          {
+            "vehicle_id": "AK-219",
+            "departure": "2026-12-30T13:12:00+00:00",
+            "arrival": "2026-12-30T15:12:00+00:00"
+          }
+        ],
+        "used_h": 11.28,
+        "remaining_h": 0.72,
+        "duty_end": "2026-12-30T21:12:00+00:00",
+        "alert": "Less than 2 hours remaining",
+        "projected_violations": []
+      },
+      {
+        "id": "Crew 20",
+        "name": "Crew 20",
+        "role": "Unknown (synthetic)",
+        "duty_start": "2026-12-30T09:36:00+00:00",
+        "duty_limit_hours": 12,
+        "assignments": [
+          {
+            "vehicle_id": "AK-220",
+            "departure": "2026-12-30T13:36:00+00:00",
+            "arrival": "2026-12-30T15:36:00+00:00"
+          }
+        ],
+        "used_h": 10.88,
+        "remaining_h": 1.12,
+        "duty_end": "2026-12-30T21:36:00+00:00",
+        "alert": "Less than 2 hours remaining",
+        "projected_violations": []
+      },
+      {
+        "id": "Crew 21",
+        "name": "Crew 21",
+        "role": "Unknown (synthetic)",
+        "duty_start": "2026-12-30T10:00:00+00:00",
+        "duty_limit_hours": 12,
+        "assignments": [
+          {
+            "vehicle_id": "AK-221",
+            "departure": "2026-12-30T14:00:00+00:00",
+            "arrival": "2026-12-30T16:00:00+00:00"
+          }
+        ],
+        "used_h": 10.48,
+        "remaining_h": 1.52,
+        "duty_end": "2026-12-30T22:00:00+00:00",
+        "alert": "Less than 2 hours remaining",
+        "projected_violations": []
+      },
+      {
+        "id": "Crew 22",
+        "name": "Crew 22",
+        "role": "Unknown (synthetic)",
+        "duty_start": "2026-12-30T10:24:00+00:00",
+        "duty_limit_hours": 12,
+        "assignments": [
+          {
+            "vehicle_id": "AK-222",
+            "departure": "2026-12-30T14:24:00+00:00",
+            "arrival": "2026-12-30T16:24:00+00:00"
+          }
+        ],
+        "used_h": 10.08,
+        "remaining_h": 1.92,
+        "duty_end": "2026-12-30T22:24:00+00:00",
+        "alert": "Less than 2 hours remaining",
+        "projected_violations": []
+      },
+      {
+        "id": "Crew 23",
+        "name": "Crew 23",
+        "role": "Unknown (synthetic)",
+        "duty_start": "2026-12-30T10:48:00+00:00",
+        "duty_limit_hours": 12,
+        "assignments": [
+          {
+            "vehicle_id": "AK-223",
+            "departure": "2026-12-30T14:48:00+00:00",
+            "arrival": "2026-12-30T16:48:00+00:00"
+          }
+        ],
+        "used_h": 9.68,
+        "remaining_h": 2.32,
+        "duty_end": "2026-12-30T22:48:00+00:00",
+        "alert": null,
+        "projected_violations": []
+      },
+      {
+        "id": "Crew 24",
+        "name": "Crew 24",
+        "role": "Unknown (synthetic)",
+        "duty_start": "2026-12-30T11:12:00+00:00",
+        "duty_limit_hours": 12,
+        "assignments": [
+          {
+            "vehicle_id": "AK-224",
+            "departure": "2026-12-30T15:12:00+00:00",
+            "arrival": "2026-12-30T17:12:00+00:00"
+          }
+        ],
+        "used_h": 9.28,
+        "remaining_h": 2.72,
+        "duty_end": "2026-12-30T23:12:00+00:00",
+        "alert": null,
+        "projected_violations": []
+      },
+      {
+        "id": "Crew 25",
+        "name": "Crew 25",
+        "role": "Unknown (synthetic)",
+        "duty_start": "2026-12-30T11:36:00+00:00",
+        "duty_limit_hours": 12,
+        "assignments": [
+          {
+            "vehicle_id": "AK-225",
+            "departure": "2026-12-30T15:36:00+00:00",
+            "arrival": "2026-12-30T17:36:00+00:00"
+          }
+        ],
+        "used_h": 8.88,
+        "remaining_h": 3.12,
+        "duty_end": "2026-12-30T23:36:00+00:00",
+        "alert": null,
+        "projected_violations": []
+      },
+      {
+        "id": "Crew 26",
+        "name": "Crew 26",
+        "role": "Unknown (synthetic)",
+        "duty_start": "2026-12-30T12:00:00+00:00",
+        "duty_limit_hours": 12,
+        "assignments": [
+          {
+            "vehicle_id": "AK-226",
+            "departure": "2026-12-30T16:00:00+00:00",
+            "arrival": "2026-12-30T18:00:00+00:00"
+          }
+        ],
+        "used_h": 8.48,
+        "remaining_h": 3.52,
+        "duty_end": "2026-12-31T00:00:00+00:00",
+        "alert": null,
+        "projected_violations": []
+      },
+      {
+        "id": "Crew 27",
+        "name": "Crew 27",
+        "role": "Unknown (synthetic)",
+        "duty_start": "2026-12-30T12:24:00+00:00",
+        "duty_limit_hours": 12,
+        "assignments": [
+          {
+            "vehicle_id": "AK-227",
+            "departure": "2026-12-30T16:24:00+00:00",
+            "arrival": "2026-12-30T18:24:00+00:00"
+          }
+        ],
+        "used_h": 8.08,
+        "remaining_h": 3.92,
+        "duty_end": "2026-12-31T00:24:00+00:00",
+        "alert": null,
+        "projected_violations": []
+      },
+      {
+        "id": "Crew 28",
+        "name": "Crew 28",
+        "role": "Unknown (synthetic)",
+        "duty_start": "2026-12-30T12:48:00+00:00",
+        "duty_limit_hours": 12,
+        "assignments": [
+          {
+            "vehicle_id": "AK-228",
+            "departure": "2026-12-30T16:48:00+00:00",
+            "arrival": "2026-12-30T18:48:00+00:00"
+          }
+        ],
+        "used_h": 7.68,
+        "remaining_h": 4.32,
+        "duty_end": "2026-12-31T00:48:00+00:00",
+        "alert": null,
+        "projected_violations": []
+      },
+      {
+        "id": "Crew 29",
+        "name": "Crew 29",
+        "role": "Unknown (synthetic)",
+        "duty_start": "2026-12-30T13:12:00+00:00",
+        "duty_limit_hours": 12,
+        "assignments": [
+          {
+            "vehicle_id": "AK-229",
+            "departure": "2026-12-30T17:12:00+00:00",
+            "arrival": "2026-12-30T19:12:00+00:00"
+          }
+        ],
+        "used_h": 7.28,
+        "remaining_h": 4.72,
+        "duty_end": "2026-12-31T01:12:00+00:00",
+        "alert": null,
+        "projected_violations": []
+      },
+      {
+        "id": "Crew 30",
+        "name": "Crew 30",
+        "role": "Unknown (synthetic)",
+        "duty_start": "2026-12-30T13:36:00+00:00",
+        "duty_limit_hours": 12,
+        "assignments": [
+          {
+            "vehicle_id": "AK-230",
+            "departure": "2026-12-30T17:36:00+00:00",
+            "arrival": "2026-12-30T19:36:00+00:00"
+          }
+        ],
+        "used_h": 6.88,
+        "remaining_h": 5.12,
+        "duty_end": "2026-12-31T01:36:00+00:00",
+        "alert": null,
+        "projected_violations": []
+      }
+    ],
+    "basis": "Simplified duty-end projection"
+  },
+  "passed": true
+}

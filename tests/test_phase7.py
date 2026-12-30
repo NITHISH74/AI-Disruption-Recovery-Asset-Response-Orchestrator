@@ -26,12 +26,17 @@ def test_savings_and_compensation_known_values():
 
 def test_roi_audit_and_timeline_offline(tmp_path,monkeypatch):
     store,client,auth=context(tmp_path,monkeypatch)
-    incident=client.post('/api/incidents',headers=auth,json={'event':{'type':'storm'}}).json()['incident_id']
+    incident=client.post('/api/incidents',headers=auth,json={'event':{'type':'storm','constraints':{'strict_crew':True}}}).json()['incident_id']
     pending=client.get('/api/incidents/'+incident,headers=auth).json()
     assert all('regulatory_exposure' in o for o in pending['options'])
+    blocked=client.post('/api/incidents/'+incident+'/decision',headers=auth,json={'action':'approve','option_id':'A'})
+    assert blocked.status_code==409 and 'Crew duty coverage insufficient' in blocked.json()['detail']
     result=client.post('/api/incidents/'+incident+'/decision',headers=auth,json={'action':'approve','option_id':'B'})
     assert result.status_code==200,result.text
     current=result.json(); assert current['savings']['savings_usd']==manual_baseline(current['impact']['pax_count'],current['event']['duration_h'])-next(o['cost_usd'] for o in current['options'] if o['option_id']=='B')
+    assert current['status']=='done' and current['memory']['write']=='disabled'
+    assert sum(current['notification_summary'].values())>0
+    assert store.outcomes('storm')[0]['chosen_option']=='B'
     roi=client.get('/api/roi',headers=auth).json(); assert roi['incident_count']==1 and roi['total_savings_usd']==current['savings']['savings_usd']
     report=client.get('/api/incidents/'+incident+'/audit',headers=auth).json()
     assert len(report['plans'])==3 and report['decisions'][0]['action']=='approve' and report['executions'] and report['notifications']
@@ -74,6 +79,29 @@ def test_roster_and_handover_offline(tmp_path,monkeypatch):
     assert response.status_code==200 and incident in response.json()['text'] and 'Pending approvals: 1' in response.json()['text']
     with store.connect() as db:
         assert db.execute("SELECT count(*) FROM agent_log WHERE step IN ('handover','legality')").fetchone()[0]==2
+
+def test_crew_dashboard_uses_configured_replay_clock(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    roster=[{'duty_start':'2026-11-26T19:00:00+00:00','duty_limit_hours':12,
+             'assignments':[{'vehicle_id':'AK-201','arrival':'2026-11-27T08:00:00+00:00'}]}]
+    monkeypatch.setenv('DEMO_SCHEDULE_DATE','2026-11-27')
+    monkeypatch.setattr(main,'PRODUCTION',False)
+    monkeypatch.setattr(main,'store',SimpleNamespace(name='supabase',crew_roster=lambda:roster,log=Mock()))
+    response=main.crew_legality(0,100)
+    assert response['crew'][0]['used_h']==11
+    assert response['crew'][0]['projected_violations'][0]['vehicle_id']=='AK-201'
+    assert '2026-11-27T06:00:00+00:00' in response['basis']
+    monkeypatch.setattr(main,'PRODUCTION',True)
+    assert main.configured_demo_start() is None
+
+def test_replan_without_id_targets_latest_pending_incident(tmp_path,monkeypatch):
+    _,client,auth=context(tmp_path,monkeypatch)
+    assert client.post('/api/replan',headers=auth).json()['message']
+    incident=client.post('/api/incidents',headers=auth,json={'event':{'type':'storm'}}).json()['incident_id']
+    response=client.post('/api/replan',headers=auth)
+    assert response.status_code==200,response.text
+    assert response.json()['id']==incident and response.json()['plan_version']==2
 
 def test_audit_replan_timeline_and_roi_not_double_counted(tmp_path,monkeypatch):
     store,client,auth=context(tmp_path,monkeypatch)

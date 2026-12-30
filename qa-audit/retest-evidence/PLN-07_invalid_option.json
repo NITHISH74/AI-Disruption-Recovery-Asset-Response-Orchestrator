@@ -1,0 +1,7 @@
+{
+  "status": 400,
+  "body": {
+    "detail": "Select a valid option"
+  },
+  "passed": true
+}

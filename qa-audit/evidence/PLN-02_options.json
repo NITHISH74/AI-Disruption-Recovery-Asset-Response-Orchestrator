@@ -1,0 +1,13 @@
+{
+  "status": 200,
+  "body": {
+    "option_count": 3,
+    "option_ids": [
+      "A",
+      "B",
+      "C"
+    ],
+    "passed": true
+  },
+  "passed": true
+}

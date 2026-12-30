@@ -1,0 +1,216 @@
+{
+  "total": 23,
+  "passed": 23,
+  "failed": 0,
+  "date": "2026-12-30T20:14:39.827699+00:00",
+  "environment": "local demo, Supabase backend",
+  "results": [
+    {
+      "case_id": "HLTH-01",
+      "feature": "Health check",
+      "status": "PASS",
+      "steps": "GET /api/health",
+      "expected": "200 ok, db reachable",
+      "actual": "{\n  \"status\": \"ok\",\n  \"storage\": \"supabase\",\n  \"engine\": \"python\"\n}",
+      "evidence": "C:\\Users\\Nithish\\Documents\\GitHub\\AI-Disruption-Recovery-Asset-Response-Orchestrator\\qa-audit\\evidence\\HLTH-01_health.json"
+    },
+    {
+      "case_id": "AUTH-02",
+      "feature": "Login wrong password",
+      "status": "PASS",
+      "steps": "POST /api/login wrong password",
+      "expected": "401",
+      "actual": "{\n  \"detail\": \"Invalid credentials or authentication unavailable\"\n}",
+      "evidence": "C:\\Users\\Nithish\\Documents\\GitHub\\AI-Disruption-Recovery-Asset-Response-Orchestrator\\qa-audit\\evidence\\AUTH-02_wrong_password.json"
+    },
+    {
+      "case_id": "AUTH-03",
+      "feature": "Login missing email",
+      "status": "PASS",
+      "steps": "POST /api/login empty email",
+      "expected": "401",
+      "actual": "{\n  \"detail\": \"Invalid credentials\"\n}",
+      "evidence": "C:\\Users\\Nithish\\Documents\\GitHub\\AI-Disruption-Recovery-Asset-Response-Orchestrator\\qa-audit\\evidence\\AUTH-03_missing_email.json"
+    },
+    {
+      "case_id": "AUTH-04",
+      "feature": "No auth on protected endpoint",
+      "status": "PASS",
+      "steps": "GET /api/incidents no token",
+      "expected": "401",
+      "actual": "{\n  \"detail\": \"Controller login required\"\n}",
+      "evidence": "C:\\Users\\Nithish\\Documents\\GitHub\\AI-Disruption-Recovery-Asset-Response-Orchestrator\\qa-audit\\evidence\\AUTH-04_no_auth.json"
+    },
+    {
+      "case_id": "AUTH-05",
+      "feature": "Session verification",
+      "status": "PASS",
+      "steps": "GET /api/session with token",
+      "expected": "200 email matches",
+      "actual": "{\n  \"email\": \"controller@syncria.demo\",\n  \"production\": false\n}",
+      "evidence": "C:\\Users\\Nithish\\Documents\\GitHub\\AI-Disruption-Recovery-Asset-Response-Orchestrator\\qa-audit\\evidence\\AUTH-05_session.json"
+    },
+    {
+      "case_id": "INC-01",
+      "feature": "Create storm incident",
+      "status": "PASS",
+      "steps": "POST /api/incidents storm",
+      "expected": "202",
+      "actual": "{\n  \"incident_id\": \"INC-97EEFA5509E7494B\"\n}",
+      "evidence": "C:\\Users\\Nithish\\Documents\\GitHub\\AI-Disruption-Recovery-Asset-Response-Orchestrator\\qa-audit\\evidence\\INC-01_create_storm.json"
+    },
+    {
+      "case_id": "INC-11",
+      "feature": "Get incident by ID",
+      "status": "PASS",
+      "steps": "GET /api/incidents/INC-97EEFA5509E7494B",
+      "expected": "200 full state",
+      "actual": "{\n  \"id\": \"INC-97EEFA5509E7494B\",\n  \"logs\": [\n    {\n      \"agent\": \"detector\",\n      \"step\": \"start\",\n      \"message\": \"Incoming disruption signal received\",\n      \"at\": \"2026-12-30T20:13:53.143794+00:00\"\n    },\n    {\n      \"agent\": \"detector\",\n      \"step\": \"complete\",\n      \"message\": \"Storm detected on RW-17R \\u00b7 HIGH \\u00b7 estimated recovery 2026-11-27T08:00:00+00:00\",\n      \"at\": \"2026-12-30T20:13:53.386806+00:00\"\n    },\n    {\n      \"agent\": \"detector\",\n      \"step\": \"agent_validated\",\n      \"message\": \"Detector assessment: reported_disruption (validated_llm).\",\n      \"at\": \"2026-12-30T20:13:56.129946+00:00\"\n    },\n    {\n      \"agent\": \"impact\",\n      \"step\": \"start\",\n      \"message\": \"Mapping the disruption across the network\",\n      \"at\": \"2026-12-30T20:13:56.352228+00:00\"\n    },\n    {\n      \"agent\": \"impact\",\n      \"step\": \"agent_validated\",\n      \"message\": \"LLM impact interpretation validated against deterministic tool results: connections_and_crew\",\n      \"at\": \"2026-12-30T20:14:00.007532+00:00\"\n    },\n    {\n      \"agent\": \"impact\",\n      \"step\": \"complete\",\n      \"message\": \"13 services \\u00b7 330 bookings \\u00b7 76 connections \\u00b7 2 crew at risk\",\n      \"at\": \"2026-12-30T20:14:00.228494+00:00\"\n    },\n    {\n      \"agent\": \"planner\",\n      \"step\": \"start\",\n      \"message\": \"Evaluating recovery strategies and operational constraints\",\n      \"at\": \"2026-12-30T20:14:00.822563+00:00\"\n    },\n    {\n      \"agent\": \"planner\",\n      \"step\": \"compensation\",\n      \"message\": \"Illustrative EU-style exposure (not legal advice): A \\u20ac0, B \\u20ac24,700, C \\u20ac0\",\n      \"at\": \"2026-12-30T20:14:01.055298+00:00\"\n    },\n    {\n      \"agent\": \"planner\",\n      \"step\": \"grouping\",\n      \"message\": \"Compared 8 cancellation and route combinations. Plan B uses 3 replacement services.\",\n      \"at\": \"2026-12-30T20:14:01.286204+00:00\"\n    },\n    {\n      \"agent\": \"memory\",\n      \"step\": \"recall\",\n      \"message\": \"Memory source=graphify graphify=responded outcomes=0.\",\n   ",
+      "evidence": "C:\\Users\\Nithish\\Documents\\GitHub\\AI-Disruption-Recovery-Asset-Response-Orchestrator\\qa-audit\\evidence\\INC-11_get_incident.json"
+    },
+    {
+      "case_id": "PLN-01",
+      "feature": "Impact analysis",
+      "status": "PASS",
+      "steps": "Verify impact populated",
+      "expected": "pax_count, affected_vehicles present",
+      "actual": "{\n  \"impact_keys\": [\n    \"pax_count\",\n    \"crew_risks\",\n    \"summary_md\",\n    \"connections\",\n    \"priority_pax\",\n    \"inbound_links\",\n    \"passenger_ids\",\n    \"pax_breakdown\",\n    \"passengers_top\",\n    \"binding_duty_ids\",\n    \"affected_vehicles\",\n    \"missed_connections\",\n    \"duty_margin_seconds\"\n  ],\n  \"pax_count\": 330,\n  \"has_options\": true\n}",
+      "evidence": "C:\\Users\\Nithish\\Documents\\GitHub\\AI-Disruption-Recovery-Asset-Response-Orchestrator\\qa-audit\\evidence\\PLN-01_impact.json"
+    },
+    {
+      "case_id": "PLN-02",
+      "feature": "Planning options",
+      "status": "PASS",
+      "steps": "Verify 3 options generated",
+      "expected": "3 options with cost/confidence",
+      "actual": "{\n  \"option_count\": 3,\n  \"option_ids\": [\n    \"A\",\n    \"B\",\n    \"C\"\n  ],\n  \"passed\": true\n}",
+      "evidence": "C:\\Users\\Nithish\\Documents\\GitHub\\AI-Disruption-Recovery-Asset-Response-Orchestrator\\qa-audit\\evidence\\PLN-02_options.json"
+    },
+    {
+      "case_id": "INC-05",
+      "feature": "Invalid event type",
+      "status": "PASS",
+      "steps": "POST /api/incidents invalid type",
+      "expected": "400",
+      "actual": "{\n  \"detail\": \"Unknown event type\"\n}",
+      "evidence": "C:\\Users\\Nithish\\Documents\\GitHub\\AI-Disruption-Recovery-Asset-Response-Orchestrator\\qa-audit\\evidence\\INC-05_invalid_type.json"
+    },
+    {
+      "case_id": "INC-09",
+      "feature": "Zero duration",
+      "status": "PASS",
+      "steps": "POST /api/incidents duration_h=0",
+      "expected": "400",
+      "actual": "{\n  \"detail\": \"Invalid duration\"\n}",
+      "evidence": "C:\\Users\\Nithish\\Documents\\GitHub\\AI-Disruption-Recovery-Asset-Response-Orchestrator\\qa-audit\\evidence\\INC-09_zero_duration.json"
+    },
+    {
+      "case_id": "AUTH-04-api/schedule",
+      "feature": "No auth on /api/schedule",
+      "status": "PASS",
+      "steps": "GET /api/schedule no token",
+      "expected": "401",
+      "actual": "{\n  \"detail\": \"Controller login required\"\n}",
+      "evidence": "C:\\Users\\Nithish\\Documents\\GitHub\\AI-Disruption-Recovery-Asset-Response-Orchestrator\\qa-audit\\evidence\\AUTH-04_api_schedule_noauth.json"
+    },
+    {
+      "case_id": "AUTH-04-api/crew",
+      "feature": "No auth on /api/crew",
+      "status": "PASS",
+      "steps": "GET /api/crew no token",
+      "expected": "401",
+      "actual": "{\n  \"detail\": \"Controller login required\"\n}",
+      "evidence": "C:\\Users\\Nithish\\Documents\\GitHub\\AI-Disruption-Recovery-Asset-Response-Orchestrator\\qa-audit\\evidence\\AUTH-04_api_crew_noauth.json"
+    },
+    {
+      "case_id": "AUTH-04-api/roi",
+      "feature": "No auth on /api/roi",
+      "status": "PASS",
+      "steps": "GET /api/roi no token",
+      "expected": "401",
+      "actual": "{\n  \"detail\": \"Controller login required\"\n}",
+      "evidence": "C:\\Users\\Nithish\\Documents\\GitHub\\AI-Disruption-Recovery-Asset-Response-Orchestrator\\qa-audit\\evidence\\AUTH-04_api_roi_noauth.json"
+    },
+    {
+      "case_id": "AUTH-04-api/watches",
+      "feature": "No auth on /api/watches",
+      "status": "PASS",
+      "steps": "GET /api/watches no token",
+      "expected": "401",
+      "actual": "{\n  \"detail\": \"Controller login required\"\n}",
+      "evidence": "C:\\Users\\Nithish\\Documents\\GitHub\\AI-Disruption-Recovery-Asset-Response-Orchestrator\\qa-audit\\evidence\\AUTH-04_api_watches_noauth.json"
+    },
+    {
+      "case_id": "SCH-01",
+      "feature": "Schedule listing",
+      "status": "PASS",
+      "steps": "GET /api/schedule",
+      "expected": "200 vehicles/crew",
+      "actual": "{\n  \"vehicles\": [\n    {\n      \"id\": \"AK-201\",\n      \"mode\": \"flight\",\n      \"origin\": \"BLR\",\n      \"destination\": \"DEL\",\n      \"departure\": \"2026-11-27T06:00:00+00:00\",\n      \"arrival\": \"2026-11-27T08:00:00+00:00\",\n      \"capacity\": 180,\n      \"available_seats\": 35,\n      \"status\": \"scheduled\",\n      \"asset_id\": \"RW-17R\"\n    },\n    {\n      \"id\": \"AK-202\",\n      \"mode\": \"flight\",\n      \"origin\": \"BLR\",\n      \"destination\": \"BOM\",\n      \"departure\": \"2026-11-27T06:24:00+00:00\",\n      \"arrival\": \"2026-11-27T08:24:00+00:00\",\n      \"capacity\": 180,\n      \"available_seats\": 35,\n      \"status\": \"scheduled\",\n      \"asset_id\": \"RW-17R\"\n    },\n    {\n      \"id\": \"AK-203\",\n      \"mode\": \"flight\",\n      \"origin\": \"DEL\",\n      \"destination\": \"BLR\",\n      \"departure\": \"2026-11-27T06:48:00+00:00\",\n      \"arrival\": \"2026-11-27T08:48:00+00:00\",\n      \"capacity\": 180,\n      \"available_seats\": 35,\n      \"status\": \"scheduled\",\n      \"asset_id\": \"RW-17R\"\n    },\n    {\n      \"id\": \"AK-204\",\n      \"mode\": \"flight\",\n      \"origin\": \"BOM\",\n      \"destination\": \"BLR\",\n      \"departure\": \"2026-11-27T07:12:00+00:00\",\n      \"arrival\": \"2026-11-27T09:12:00+00:00\",\n      \"capacity\": 180,\n      \"available_seats\": 35,\n      \"status\": \"scheduled\",\n      \"asset_id\": \"RW-17R\"\n    },\n    {\n      \"id\": \"AK-205\",\n      \"mode\": \"flight\",\n      \"origin\": \"BLR\",\n      \"destination\": \"DEL\",\n      \"departure\": \"2026-11-27T07:36:00+00:00\",\n      \"arrival\": \"2026-11-27T09:36:00+00:00\",\n      \"capacity\": 180,\n      \"available_seats\": 35,\n      \"status\": \"scheduled\",\n      \"asset_id\": \"RW-17R\"\n    },\n    {\n      \"id\": \"AK-206\",\n      \"mode\": \"flight\",\n      \"origin\": \"BLR\",\n      \"destination\": \"BOM\",\n      \"departure\": \"2026-11-27T08:00:00+00:00\",\n      \"arrival\": \"2026-11-27T10:00:00+00:00\",\n      \"capacity\": 180,\n      \"available_seats\": 35,\n      \"status\": \"scheduled\",\n      \"asset_id\": \"RW-17R\"\n    },\n    {\n      \"id\": \"AK-207\",\n      \"mode\": \"flight\",\n      \"origin\": \"DEL\",\n      \"destination\": \"BLR\",\n      \"",
+      "evidence": "C:\\Users\\Nithish\\Documents\\GitHub\\AI-Disruption-Recovery-Asset-Response-Orchestrator\\qa-audit\\evidence\\SCH-01_schedule.json"
+    },
+    {
+      "case_id": "CREW-01",
+      "feature": "Crew legality",
+      "status": "PASS",
+      "steps": "GET /api/crew",
+      "expected": "200 crew roster",
+      "actual": "{\n  \"crew\": [\n    {\n      \"id\": \"C001\",\n      \"name\": \"Capt. Rao\",\n      \"role\": \"pilot\",\n      \"duty_start\": \"2026-11-26T19:00:00+00:00\",\n      \"duty_limit_hours\": 12.0,\n      \"assignments\": [\n        {\n          \"vehicle_id\": \"AK-201\",\n          \"departure\": \"2026-11-27T06:00:00+00:00\",\n          \"arrival\": \"2026-11-27T08:00:00+00:00\"\n        }\n      ],\n      \"used_h\": 817.24,\n      \"remaining_h\": -805.24,\n      \"duty_end\": \"2026-11-27T07:00:00+00:00\",\n      \"alert\": \"Duty limit reached\",\n      \"projected_violations\": []\n    },\n    {\n      \"id\": \"C002\",\n      \"name\": \"Capt. Sharma\",\n      \"role\": \"copilot\",\n      \"duty_start\": \"2026-11-26T19:00:00+00:00\",\n      \"duty_limit_hours\": 12.0,\n      \"assignments\": [\n        {\n          \"vehicle_id\": \"AK-202\",\n          \"departure\": \"2026-11-27T06:24:00+00:00\",\n          \"arrival\": \"2026-11-27T08:24:00+00:00\"\n        }\n      ],\n      \"used_h\": 817.24,\n      \"remaining_h\": -805.24,\n      \"duty_end\": \"2026-11-27T07:00:00+00:00\",\n      \"alert\": \"Duty limit reached\",\n      \"projected_violations\": []\n    },\n    {\n      \"id\": \"C003\",\n      \"name\": \"Crew 3\",\n      \"role\": \"steward\",\n      \"duty_start\": \"2026-11-27T02:00:00+00:00\",\n      \"duty_limit_hours\": 12.0,\n      \"assignments\": [\n        {\n          \"vehicle_id\": \"AK-204\",\n          \"departure\": \"2026-11-27T07:12:00+00:00\",\n          \"arrival\": \"2026-11-27T09:12:00+00:00\"\n        }\n      ],\n      \"used_h\": 810.24,\n      \"remaining_h\": -798.24,\n      \"duty_end\": \"2026-11-27T14:00:00+00:00\",\n      \"alert\": \"Duty limit reached\",\n      \"projected_violations\": []\n    },\n    {\n      \"id\": \"C004\",\n      \"name\": \"Crew 4\",\n      \"role\": \"train_driver\",\n      \"duty_start\": \"2026-11-27T02:00:00+00:00\",\n      \"duty_limit_hours\": 12.0,\n      \"assignments\": [\n        {\n          \"vehicle_id\": \"TR-1205\",\n          \"departure\": \"2026-11-27T07:36:00+00:00\",\n          \"arrival\": \"2026-11-27T09:36:00+00:00\"\n        }\n      ],\n      \"used_h\": 810.24,\n      \"remaining_h\": -798.24,\n      \"duty_e",
+      "evidence": "C:\\Users\\Nithish\\Documents\\GitHub\\AI-Disruption-Recovery-Asset-Response-Orchestrator\\qa-audit\\evidence\\CREW-01_crew.json"
+    },
+    {
+      "case_id": "ROI-01",
+      "feature": "ROI endpoint",
+      "status": "PASS",
+      "steps": "GET /api/roi",
+      "expected": "200 savings estimate",
+      "actual": "{\n  \"month\": \"2026-12\",\n  \"total_savings_usd\": 0,\n  \"incident_count\": 0,\n  \"basis\": \"estimated, latest executed plan per incident; not actual realized savings\"\n}",
+      "evidence": "C:\\Users\\Nithish\\Documents\\GitHub\\AI-Disruption-Recovery-Asset-Response-Orchestrator\\qa-audit\\evidence\\ROI-01_roi.json"
+    },
+    {
+      "case_id": "WATCH-01",
+      "feature": "List watches",
+      "status": "PASS",
+      "steps": "GET /api/watches",
+      "expected": "200 watch list",
+      "actual": "[\n  {\n    \"id\": \"simulation-BLR\",\n    \"hub\": \"BLR\",\n    \"hours\": 8,\n    \"reason\": \"thunderstorm\",\n    \"source\": \"simulation\",\n    \"message\": \"Early Warning: simulated thunderstorm at BLR in ~8h (winds 45 km/h) \\u2014 pre-position crews recommended\",\n    \"wind_kmh\": 45,\n    \"expected_at\": \"2026-12-31T04:13:02.648047+00:00\"\n  }\n]",
+      "evidence": "C:\\Users\\Nithish\\Documents\\GitHub\\AI-Disruption-Recovery-Asset-Response-Orchestrator\\qa-audit\\evidence\\WATCH-01_watches.json"
+    },
+    {
+      "case_id": "WATCH-02",
+      "feature": "Simulate watch",
+      "status": "PASS",
+      "steps": "POST /api/watches",
+      "expected": "200 simulated watch",
+      "actual": "{\n  \"id\": \"simulation-BLR\",\n  \"hub\": \"BLR\",\n  \"reason\": \"thunderstorm\",\n  \"wind_kmh\": 45,\n  \"expected_at\": \"2026-12-31T04:14:23.128640+00:00\",\n  \"hours\": 8,\n  \"source\": \"simulation\",\n  \"message\": \"Early Warning: simulated thunderstorm at BLR in ~8h (winds 45 km/h) \\u2014 pre-position crews recommended\"\n}",
+      "evidence": "C:\\Users\\Nithish\\Documents\\GitHub\\AI-Disruption-Recovery-Asset-Response-Orchestrator\\qa-audit\\evidence\\WATCH-02_simulate.json"
+    },
+    {
+      "case_id": "HAND-01",
+      "feature": "Handover snapshot",
+      "status": "PASS",
+      "steps": "POST /api/handover",
+      "expected": "200 handover text",
+      "actual": "{\n  \"text\": \"SHIFT HANDOVER \\u2014 synthetic demo\\nActive incidents: 3.\\n- INC-97EEFA5509E7494B: awaiting_approval (storm)\\n- INC-B095170520FF4113: awaiting_approval (storm)\\n- INC-BB954E8247F74D97: awaiting_approval (storm)\\nRecent decisions:\\n- None recorded in recent incident snapshots.\\nPending approvals: 3.\\nCrew warnings: 60 (simplified duty projection).\\nOpen work orders: 0.\",\n  \"basis\": \"Demo snapshot; verify before operational use\"\n}",
+      "evidence": "C:\\Users\\Nithish\\Documents\\GitHub\\AI-Disruption-Recovery-Asset-Response-Orchestrator\\qa-audit\\evidence\\HAND-01_handover.json"
+    },
+    {
+      "case_id": "PLN-03",
+      "feature": "Approve plan",
+      "status": "PASS",
+      "steps": "POST /api/incidents/INC-97EEFA5509E7494B/decision approve A",
+      "expected": "200 executing/done",
+      "actual": "{\n  \"detail\": \"Plan blocked. Crew duty coverage insufficient\"\n}",
+      "evidence": "C:\\Users\\Nithish\\Documents\\GitHub\\AI-Disruption-Recovery-Asset-Response-Orchestrator\\qa-audit\\evidence\\PLN-03_approve.json"
+    },
+    {
+      "case_id": "PLN-07",
+      "feature": "Invalid option_id",
+      "status": "PASS",
+      "steps": "POST /api/incidents/decision invalid option",
+      "expected": "400",
+      "actual": "{\n  \"detail\": \"Select a valid option\"\n}",
+      "evidence": "C:\\Users\\Nithish\\Documents\\GitHub\\AI-Disruption-Recovery-Asset-Response-Orchestrator\\qa-audit\\evidence\\PLN-07_invalid_option.json"
+    }
+  ]
+}

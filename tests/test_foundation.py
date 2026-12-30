@@ -4,6 +4,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 from app import access, main
 from app.engine import generate_options, compute_cascade, seed
 
@@ -63,9 +64,11 @@ def test_route_allocation_excludes_cancelled_full_and_same_departure():
 
 @pytest.mark.parametrize("role,method,path,allowed",[
     ("observer","GET","/api/metrics",True),
+    ("observer","GET","/api/session",True),
     ("observer","POST","/api/watches",False),
     ("observer","GET","/api/incidents",False),
     ("maintenance","PATCH","/api/work_orders/WO1",True),
+    ("maintenance","GET","/api/session",True),
     ("maintenance","POST","/api/incidents/one/decision",False),
     ("maintenance","GET","/api/schedule",False),
     ("controller","GET","/api/incidents",False),
@@ -78,6 +81,34 @@ def test_staff_scope_uses_only_confirmed_administrator_roles(role,method,path,al
     assert access.staff_permitted(user,method,path) is allowed
     user.email_confirmed_at=None
     assert not access.staff_permitted(user,method,path)
+
+
+@pytest.mark.parametrize('role',['observer','maintenance',None])
+def test_staff_login_and_session_preserve_approval_scope(monkeypatch,role):
+    from app import main
+    import supabase
+    user=SimpleNamespace(email='staff@example.invalid',email_confirmed_at=True,
+                         app_metadata={'syncria_role':role})
+    auth=MagicMock()
+    auth.sign_in_with_password.return_value=SimpleNamespace(
+        user=user,session=SimpleNamespace(access_token='fixture-token'))
+    monkeypatch.setenv('SUPABASE_URL','https://supabase.example.invalid')
+    monkeypatch.setenv('SUPABASE_ANON_KEY','fixture')
+    monkeypatch.setenv('ENABLE_LEGACY_FLOW','0')
+    monkeypatch.setenv('REQUIRE_CONTROLLER_LOGIN','1')
+    monkeypatch.setattr(supabase,'create_client',lambda *_:SimpleNamespace(auth=auth))
+    monkeypatch.setattr(main,'store',SimpleNamespace(name='supabase'))
+    monkeypatch.setattr(main,'verified_user',lambda *_:user)
+    client=TestClient(main.app)
+    login=client.post('/api/login',json={'email':user.email,'password':'fixture'})
+    if role is None:
+        assert login.status_code==401
+        return
+    assert login.status_code==200
+    headers={'Authorization':'Bearer fixture-token'}
+    assert client.get('/api/session',headers=headers).json()['email']==user.email
+    assert client.post('/api/incidents/example/decision',headers=headers,
+                       json={'action':'approve','option_id':'A'}).status_code==403
 
 
 def test_passenger_link_rejects_duplicates_reassignment_and_unverified_contact():

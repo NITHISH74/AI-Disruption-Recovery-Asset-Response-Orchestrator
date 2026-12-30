@@ -2,7 +2,8 @@ import logging, time, hmac, base64
 import asyncio, copy, json, os, secrets, threading, uuid
 from datetime import timedelta
 from dotenv import load_dotenv
-load_dotenv()
+if os.getenv('APP_ENV') != 'test' and os.getenv('PYTHON_DOTENV_DISABLED') != '1':
+    load_dotenv()
 from datetime import datetime, timezone
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, Header, BackgroundTasks, Response, Request, Query, Cookie
@@ -404,13 +405,14 @@ def login(data: Login, response: Response):
             raise HTTPException(503,'Configure controller credentials')
         if (not legacy and data.email.lower()!=os.environ['CONTROLLER_EMAIL'].lower()) or not secrets.compare_digest(data.password.encode(),expected.encode()): raise HTTPException(401,'Invalid credentials')
         token=secrets.token_urlsafe(32); tokens.add(token); response.set_cookie('syncria_session',token,httponly=True,samesite='strict',secure=os.getenv('SECURE_COOKIES')=='1'); return {'token':token,'email':os.environ['CONTROLLER_EMAIL']}
-    if not data.email or data.email.casefold()!=os.environ.get('CONTROLLER_EMAIL','').casefold():
+    if not data.email.strip():
         raise HTTPException(401,'Invalid credentials')
     try:
         from supabase import create_client
         client=create_client(os.environ['SUPABASE_URL'],os.environ['SUPABASE_ANON_KEY'])
         result=client.auth.sign_in_with_password({'email':data.email,'password':data.password})
-        if not is_controller(result.user): raise ValueError('Not controller')
+        if not result.user or not staff_permitted(result.user,'GET','/api/session'):
+            raise ValueError('Staff access required')
         response.set_cookie('syncria_session',result.session.access_token,httponly=True,samesite='strict',secure=os.getenv('SECURE_COOKIES')=='1')
         if PRODUCTION:
             return {'email':result.user.email,'production':True}
@@ -429,7 +431,7 @@ def authorize(authorization, missing_status=401, method='', path=''):
 
 @app.get('/api/session')
 def session(authorization: str = Header(default=''),syncria_session: str = Cookie(default='')):
-    return {'email':authorize(authorization or 'Bearer '+syncria_session),'production':PRODUCTION}
+    return {'email':authorize(authorization or 'Bearer '+syncria_session,method='GET',path='/api/session'),'production':PRODUCTION}
 @app.post('/api/logout')
 def logout(request: Request,response: Response, authorization: str = Header(default='')):
     authorization=authorization or 'Bearer '+request.cookies.get('syncria_session','')
@@ -564,15 +566,25 @@ def roi():
 def log_controller_tool(agent,step,message):
     store.log(None,{'agent':agent,'step':step,'message':message,'at':now()})
 
+def configured_demo_start():
+    date=os.getenv('DEMO_SCHEDULE_DATE')
+    if not PRODUCTION and store.name=='supabase' and date:
+        return datetime.strptime(date,'%Y-%m-%d').replace(hour=6,tzinfo=timezone.utc)
+    return None
+
 @app.get('/api/crew')
 def crew_legality(offset:int=Query(0,ge=0),limit:int=Query(100,ge=1,le=500)):
-    roster=crew_monitor(store.crew_roster())
+    replay_start=configured_demo_start()
+    roster=crew_monitor(store.crew_roster(),now=replay_start)
     log_controller_tool('crew','legality',f"Crew duty snapshot: {len(roster)} members, {sum(bool(c.get('alert')) for c in roster)} alerts")
-    return {'crew':roster[offset:offset+limit],'basis':'simplified duty-end projection, not legal or regulatory advice'}
+    basis='Simplified duty-end projection'
+    if replay_start:
+        basis+=f' at demo replay start ({replay_start.isoformat()})'
+    return {'crew':roster[offset:offset+limit],'basis':basis}
 
 @app.post('/api/handover')
 def handover():
-    states=store.all_states(); crew=crew_monitor(store.crew_roster())
+    states=store.all_states(); crew=crew_monitor(store.crew_roster(),now=configured_demo_start())
     orders=[w for w in store.list_orders() if str(w.get('status','')).lower() not in ('done','completed','closed')]
     decisions=[]
     for incident in states[:10]:
@@ -594,7 +606,9 @@ def schedule(offset: int = Query(0,ge=0),limit: int = Query(100,ge=1,le=500)):
             'passengers':len(current_bookings),'crew':current_crew}
 @app.get('/api/incidents/latest')
 def latest():
-    statuses=['active','awaiting_approval','executing','replanning','expired']
+    return latest_incident(['active','awaiting_approval','executing','replanning','expired'])
+
+def latest_incident(statuses):
     if store.name=='supabase':
         incident=store.latest_active(statuses)
         return load(incident) if incident else None
@@ -733,9 +747,7 @@ def launch_incident(event,background_tasks,key):
     if type(event['duration_h']) not in (int,float) or not 0 < event['duration_h'] <= 24*365: raise HTTPException(400, 'Invalid duration')
     event['severity'] = 'medium' if kind == 'crew_noshow' else 'high'
     # Chaos events replay the seeded 06:00 UTC morning cohort, independent of wall clock.
-    simulation_start = datetime.now(timezone.utc).replace(hour=6, minute=0, second=0, microsecond=0)
-    if store.name=='supabase' and os.getenv('DEMO_SCHEDULE_DATE'):
-        simulation_start=datetime.strptime(os.environ['DEMO_SCHEDULE_DATE'],'%Y-%m-%d').replace(hour=6,tzinfo=timezone.utc)
+    simulation_start = configured_demo_start() or datetime.now(timezone.utc).replace(hour=6, minute=0, second=0, microsecond=0)
     if PRODUCTION:
         simulation_start=datetime.now(timezone.utc)
         if kind in ('engine','crew_noshow'):
@@ -873,10 +885,11 @@ def decide(id: str, data: Decision, authorization: str = Header(default='')):
         state['crowd_density']=store.get_crowd_density(state['id'])
     state['status']='done'; save(state); return state
 @app.post('/api/replan')
-def replan_without_incident():
-    import logging
-    logging.getLogger(__name__).info('No active incident to re-plan')
-    return {'message':'No active incident to re-plan'}
+def replan_without_incident(authorization: str = Header(default='')):
+    incident=latest_incident(['awaiting_approval'])
+    if not incident:
+        return {'message':'No active incident to re-plan'}
+    return replan(incident['id'],authorization)
 
 @app.post('/api/incidents/{id}/replan')
 def replan(id: str, authorization: str = Header(default='')):

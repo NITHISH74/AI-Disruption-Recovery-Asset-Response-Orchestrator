@@ -57,6 +57,8 @@ def staff_permitted(user, method, path):
     if not user.email_confirmed_at:
         return False
     role = (user.app_metadata or {}).get('syncria_role')
+    if method == 'GET' and path == '/api/session':
+        return role in ('maintenance','observer')
     if role == 'maintenance':
         return ((method == 'GET' and path == '/api/work_orders') or
                 (method == 'PATCH' and path.startswith('/api/work_orders/') and path.count('/') == 3))
