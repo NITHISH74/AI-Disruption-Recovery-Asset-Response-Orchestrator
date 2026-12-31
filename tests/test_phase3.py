@@ -155,12 +155,19 @@ def test_greeting_generation_is_batched_and_placeholder_safe(monkeypatch):
 
 def test_postgres_checkpoint_fails_closed(monkeypatch):
     from app.graph import make_checkpointer
-    import psycopg
+    from unittest.mock import Mock
+    import psycopg_pool
+
     monkeypatch.setenv('CHECKPOINTER','postgres')
     monkeypatch.setenv('DATABASE_URL','postgresql://test.invalid/db')
-    def fail(*args,**kwargs): raise OSError('offline')
-    monkeypatch.setattr(psycopg,'connect',fail)
-    with pytest.raises(OSError): make_checkpointer()
+    connection = Mock(side_effect=psycopg_pool.PoolTimeout('offline'))
+    monkeypatch.setattr(psycopg_pool.ConnectionPool, 'connection', connection)
+
+    with pytest.raises(psycopg_pool.PoolTimeout):
+        make_checkpointer()
+    connection.assert_called_once()
+
+
 
 
 def test_recover_after_commit_and_scope_passenger_access(setup,monkeypatch):

@@ -519,7 +519,8 @@ def detailed_health(response: Response):
             with store.pool.connection() as db:
                 if not postgres_ready(db):
                     raise RuntimeError('Required database objects missing')
-            graph.checkpointer.conn.execute('SELECT 1').fetchone()
+            with graph.checkpointer.conn.connection() as db:
+                db.execute('SELECT 1').fetchone()
         db_status='reachable'
     except Exception:
         db_status='unreachable'; response.status_code=503
@@ -813,18 +814,18 @@ def graph_decision(id, data, authorization):
             if not chosen.get('approvable',True):
                 raise HTTPException(409,'Plan blocked. '+' '.join(chosen['blockers']))
         enforce_rejection_limit(state, data)
-        decision=data.model_dump(); decision['decided_by']=controller; decision['plan_version']=state.get('plan_version',1)
-        store.decision(id,decision,now())
-        state['decision']=decision
-        if data.action=='reject': state['reject_count']=state.get('reject_count',0)+1
-        log(state,'conductor','decision',f"Controller {data.action}d option {data.option_id or 'set'}")
-        save(state)
         config=graph_config(id)
         snapshot=graph.get_state(config)
         if not snapshot.values:
             # Reconstruct the pending interrupt from persisted state.
             restored={**state,'restore':True}
             graph.invoke(restored,config=config)
+        decision=data.model_dump(); decision['decided_by']=controller; decision['plan_version']=state.get('plan_version',1)
+        store.decision(id,decision,now())
+        state['decision']=decision
+        if data.action=='reject': state['reject_count']=state.get('reject_count',0)+1
+        log(state,'conductor','decision',f"Controller {data.action}d option {data.option_id or 'set'}")
+        save(state)
         # Refresh graph's shared state with the audited decision/count before resume.
         graph.update_state(config,{'reject_count':state.get('reject_count',0)})
         try:

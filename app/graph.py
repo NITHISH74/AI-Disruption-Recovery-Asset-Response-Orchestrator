@@ -40,13 +40,26 @@ def make_checkpointer():
     shared=os.getenv('DB_BACKEND','sqlite').lower()=='supabase'
     backend=os.getenv('CHECKPOINTER') or ('postgres' if shared else 'sqlite')
     if backend=='postgres':
-        import psycopg
         from langgraph.checkpoint.postgres import PostgresSaver
-        conn=psycopg.connect(os.environ['DATABASE_URL'],autocommit=True,connect_timeout=8,prepare_threshold=None,sslmode='require')
-        conn.execute('CREATE SCHEMA IF NOT EXISTS syncria_checkpoints')
-        conn.execute('SET search_path TO syncria_checkpoints')
-        saver=PostgresSaver(conn)
-        saver.setup()
+        from psycopg_pool import ConnectionPool
+
+        def configure(connection):
+            connection.execute('SET search_path TO syncria_checkpoints')
+
+        pool = ConnectionPool(
+            os.environ['DATABASE_URL'], min_size=0, max_size=4, timeout=15, open=True,
+            kwargs={'autocommit': True, 'connect_timeout': 8,
+                    'prepare_threshold': None, 'sslmode': 'require'},
+            configure=configure, check=ConnectionPool.check_connection,
+        )
+        saver = PostgresSaver(pool)
+        try:
+            with pool.connection() as connection:
+                connection.execute('CREATE SCHEMA IF NOT EXISTS syncria_checkpoints')
+            saver.setup()
+        except Exception:
+            pool.close()
+            raise
         return saver
     if shared or backend!='sqlite':
         raise RuntimeError('Use postgres for Supabase or sqlite for local checkpoints')
