@@ -1,4 +1,4 @@
-import logging, time, hmac, base64
+import logging, time, hmac, base64, re
 import asyncio, copy, json, os, secrets, threading, uuid
 from datetime import timedelta
 from dotenv import load_dotenv
@@ -718,14 +718,17 @@ def equipment_feed(report: EquipmentTelemetry, request: Request, background_task
     return ingest_feed('equipment',report,request,background_tasks)
 
 
+INCIDENT_ASSET_ID = re.compile(r'[A-Za-z0-9_.-]{1,80}')
+
+
 def launch_incident(event,background_tasks,key):
     kind = event.get('type')
-    if 'asset_id' in event and (not isinstance(event['asset_id'],str) or not 1<=len(event['asset_id'])<=80):
+    if 'asset_id' in event and (not isinstance(event['asset_id'],str) or not INCIDENT_ASSET_ID.fullmatch(event['asset_id'])):
         raise HTTPException(422,'Invalid asset ID')
     if kind not in ('storm','signal','engine','crew_noshow'): raise HTTPException(400, 'Unknown event type')
     physical=event.get('physical_asset_id')
     if physical is not None:
-        if kind!='crew_noshow' or not isinstance(physical,str) or not 1<=len(physical)<=80:
+        if kind!='crew_noshow' or not isinstance(physical,str) or not INCIDENT_ASSET_ID.fullmatch(physical):
             raise HTTPException(422,'Invalid physical asset for staffing incident')
         if store.name=='supabase':
             known=store.client.table('assets').select('id').eq('id',physical).limit(1).execute().data
@@ -796,6 +799,9 @@ def graph_decision(id, data, authorization):
         if state['status']=='awaiting_approval' and expired(state):
             if store.expire(state): retire_checkpoint(id)
             raise HTTPException(409,'Approval expired. Request fresh review.')
+        if state['status'] in ('active', 'replanning'):
+            raise HTTPException(409, 'Planning is in progress. Refresh the incident and submit a decision once it is awaiting approval.',
+                                headers={'Retry-After': '1'})
         if state['status']!='awaiting_approval': raise HTTPException(409,'Incident is not awaiting approval')
         if (store.name=='supabase' or data.plan_version is not None) and data.plan_version!=state.get('plan_version',1):
             raise HTTPException(409,'Refresh the incident and review the current plan version')

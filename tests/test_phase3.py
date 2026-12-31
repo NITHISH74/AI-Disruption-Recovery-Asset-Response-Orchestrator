@@ -243,3 +243,45 @@ def test_stale_plan_cannot_execute(setup):
     assert store.execution_result(incident,2) is None
     assert client.post(path,headers=auth,json={'action':'approve','option_id':'A','plan_version':2}).status_code==200
     assert not main.graph.get_state(main.graph_config(incident)).values
+
+
+@pytest.mark.parametrize('field, value', [
+    ('asset_id', 'RW-17R invalid'),
+    ('asset_id', "RW-17R'"),
+    ('asset_id', 'RW-17R\n'),
+    ('physical_asset_id', 'RW-17R invalid'),
+])
+def test_invalid_incident_asset_id_is_rejected_before_storage(setup, monkeypatch, field, value):
+    client, store = setup
+    monkeypatch.setenv('REQUIRE_CONTROLLER_LOGIN', '0')
+
+    def unexpected_create(state):
+        pytest.fail('Invalid incident reached storage')
+
+    monkeypatch.setattr(store, 'create', unexpected_create)
+    response = client.post('/api/incidents', json={'event': {'type': 'crew_noshow', field: value}})
+    assert response.status_code == 422, response.text
+
+
+def test_decision_reports_pending_planning(setup, monkeypatch):
+    client, store = setup
+    monkeypatch.setenv('REQUIRE_CONTROLLER_LOGIN', '0')
+    login = client.post('/api/login', json={'email': 'controller@syncria.ai', 'password': 'test-secret'})
+    auth = {'Authorization': 'Bearer ' + login.json()['token']}
+    incident = client.post('/api/incidents', json={'event': {'type': 'storm'}}).json()['incident_id']
+    state = store.get(incident)
+    state['status'] = 'active'
+    store.save(state)
+
+    path = f'/api/incidents/{incident}/decision'
+    response = client.post(path, headers=auth, json={'action': 'reject', 'plan_version': 1})
+    assert response.status_code == 409
+    assert response.headers['Retry-After'] == '1'
+    assert 'Planning is in progress' in response.json()['detail']
+    assert store.get(incident).get('reject_count', 0) == 0
+
+    state['status'] = 'awaiting_approval'
+    store.save(state)
+    response = client.post(path, headers=auth, json={'action': 'reject', 'plan_version': 1})
+    assert response.status_code == 200, response.text
+    assert response.json()['reject_count'] == 1
