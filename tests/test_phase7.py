@@ -1,6 +1,7 @@
 import os, tempfile
 os.environ.setdefault('DB_BACKEND','sqlite')
 os.environ.setdefault('SYNCRIA_DB',tempfile.mktemp(suffix='.db'))
+import pytest
 from fastapi.testclient import TestClient
 from app import main
 from app.store import SQLiteStore
@@ -103,8 +104,11 @@ def test_replan_without_id_targets_latest_pending_incident(tmp_path,monkeypatch)
     assert response.status_code==200,response.text
     assert response.json()['id']==incident and response.json()['plan_version']==2
 
-def test_locked_unsafe_plan_can_request_fresh_review(tmp_path,monkeypatch):
+@pytest.mark.parametrize('legacy_flow', [False, True])
+def test_locked_unsafe_plan_can_request_fresh_review(tmp_path,monkeypatch,legacy_flow):
     store,client,auth=context(tmp_path,monkeypatch)
+    if legacy_flow:
+        monkeypatch.setenv('ENABLE_LEGACY_FLOW','1')
     incident=client.post('/api/incidents',headers=auth,json={
         'event':{'type':'storm','constraints':{'budget_usd':0}}}).json()['incident_id']
     url='/api/incidents/'+incident

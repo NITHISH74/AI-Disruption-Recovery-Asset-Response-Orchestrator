@@ -44,17 +44,35 @@ def test_reject_approve_persists_and_notifies(setup):
     assert all(set(n['elements'])=={'what','why','done','choice','when'} and all(n['elements'].values()) for n in notes)
     assert client.post('/api/incidents/'+incident+'/decision',headers=auth,json={'action':'approve','option_id':'B'}).status_code==409
 
-def test_route_gate_and_rejection_limit(setup,monkeypatch):
-    client,_=setup; monkeypatch.setenv('REQUIRE_CONTROLLER_LOGIN','1')
+@pytest.mark.parametrize('legacy_flow', [False, True])
+def test_route_gate_and_rejection_limit(setup,monkeypatch,legacy_flow):
+    client,_=setup
+    if legacy_flow:
+        monkeypatch.setenv('ENABLE_LEGACY_FLOW','1')
+    monkeypatch.setenv('REQUIRE_CONTROLLER_LOGIN','1')
     assert client.get('/api/schedule').status_code==401
     token=client.post('/api/login',json={'email':'controller@syncria.ai','password':'test-secret'}).json()['token']; auth={'Authorization':'Bearer '+token}
     assert client.get('/api/schedule',headers=auth).status_code==200
     incident=client.post('/api/incidents',headers=auth,json={'event':{'type':'storm'}}).json()['incident_id']
-    for _ in range(2):
-        assert client.post('/api/incidents/'+incident+'/decision',headers=auth,json={'action':'reject','feedback':'cancel AK-202'}).status_code==200
-    response=client.post('/api/incidents/'+incident+'/decision',headers=auth,json={'action':'reject'})
+    url='/api/incidents/'+incident
+    for count in (1, 2):
+        response=client.post(url+'/decision',headers=auth,json={'action':'reject','feedback':'cancel AK-202'})
+        assert response.status_code==200,response.text
+        assert response.json()['reject_count']==count
+    locked=response.json()
+    response=client.post(url+'/decision',headers=auth,json={'action':'reject'})
     assert response.status_code==409
-    assert client.get('/api/incidents/'+incident,headers=auth).json()['status']=='awaiting_approval'
+    assert 'Two rejections reached' in response.json()['detail']
+    unchanged=client.get(url,headers=auth).json()
+    assert unchanged['status']=='awaiting_approval'
+    assert unchanged['plan_version']==locked['plan_version']
+    assert unchanged['reject_count']==2
+    assert not unchanged['executed'] and not unchanged['notifications']
+    eligible=[option for option in locked['options'] if option['approvable'] and option['crew_safe']]
+    best=max(eligible,key=lambda option: option['confidence'])
+    approved=client.post(url+'/decision',headers=auth,json={'action':'approve','option_id':best['option_id']})
+    assert approved.status_code==200,approved.text
+    assert approved.json()['status']=='done' and approved.json()['notifications']
 
 def test_self_service_updates_capacity_and_logs(setup):
     client,store=setup

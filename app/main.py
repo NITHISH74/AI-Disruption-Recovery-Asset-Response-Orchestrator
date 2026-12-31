@@ -777,6 +777,18 @@ def launch_incident(event,background_tasks,key):
     elif os.getenv('ENABLE_LEGACY_FLOW') == '1': plan(state)
     else: start_graph(state)
     return {'incident_id':state['id']}
+def enforce_rejection_limit(state, decision):
+    if state.get('reject_count', 0) < 2:
+        return
+    if decision.action == 'reject':
+        raise HTTPException(409, 'Two rejections reached. Approve the highest-confidence option; nothing executes automatically.')
+    eligible = [option for option in state['options'] if option.get('approvable', True) and option['crew_safe']]
+    if not eligible:
+        raise HTTPException(409, 'No safe option. Request fresh review.')
+    best = max(eligible, key=lambda option: option['confidence'])['option_id']
+    if decision.option_id != best:
+        raise HTTPException(409, f'After two rejections, approve recommended option {best}.')
+
 def graph_decision(id, data, authorization):
     controller=authorize(authorization, missing_status=403)
     with incident_guard(id):
@@ -794,12 +806,7 @@ def graph_decision(id, data, authorization):
             chosen=next(o for o in state['options'] if o['option_id']==data.option_id)
             if not chosen.get('approvable',True):
                 raise HTTPException(409,'Plan blocked. '+' '.join(chosen['blockers']))
-        if data.action=='reject' and state.get('reject_count',0)>=2: raise HTTPException(409,'Two rejections reached. Approve the highest-confidence option; nothing executes automatically.')
-        if data.action=='approve' and state.get('reject_count',0)>=2:
-            eligible=[o for o in state['options'] if o.get('approvable',True) and o['crew_safe']]
-            if not eligible: raise HTTPException(409,'No safe option. Request fresh review.')
-            best=max(eligible,key=lambda o:o['confidence'])['option_id']
-            if data.option_id!=best: raise HTTPException(409,f'After two rejections, approve recommended option {best}.')
+        enforce_rejection_limit(state, data)
         decision=data.model_dump(); decision['decided_by']=controller; decision['plan_version']=state.get('plan_version',1)
         store.decision(id,decision,now())
         state['decision']=decision
@@ -841,7 +848,10 @@ def fresh_review(id: str):
         event=state['event']
         event['expected_end']=(datetime.fromisoformat(event['window_start'])+timedelta(hours=event['duration_h'])).isoformat()
         state.update(decision=None,reject_count=0,restore=False)
-        start_graph(state)
+        if blocked and os.getenv('ENABLE_LEGACY_FLOW') == '1':
+            plan(state)
+        else:
+            start_graph(state)
         return load(id)
 
 @app.post('/api/incidents/{id}/decision')
@@ -860,8 +870,10 @@ def decide(id: str, data: Decision, authorization: str = Header(default='')):
             raise HTTPException(409,'Plan blocked. '+' '.join(option['blockers']))
         if data.action == 'approve' and not option: raise HTTPException(400, 'Select a valid option')
         if data.edits: raise HTTPException(400, 'Edits are not supported; reject with feedback to replan')
+        enforce_rejection_limit(state, data)
         store.decision(id, data.model_dump(), now())
         if data.action == 'reject':
+            state['reject_count'] = state.get('reject_count', 0) + 1
             log(state,'conductor','decision','Controller rejected the plan; returning to planning')
             plan(state, data.feedback); return state
         state['status']='executing'; state['decision']=data.model_dump()
@@ -901,6 +913,7 @@ def replan(id: str, authorization: str = Header(default='')):
             if state['status'] not in ('done','awaiting_approval'): raise HTTPException(409,'Cannot replan now')
             if state['event'].get('recovered_early'): raise HTTPException(409,'Early recovery already applied')
             state['event']['recovered_early']=True; state['event']['duration_h']=max(.5,state['event']['duration_h']-1)
+            state['reject_count']=0
             log(state,'conductor','replanning','Repair completed early · recalculating impact')
             plan(state); return state
     with incident_guard(id):
